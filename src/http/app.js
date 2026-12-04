@@ -149,10 +149,10 @@ export function createHttpApp({
   if (authToken) {
     app.use(bearerAuth(authToken));
   }
-  app.use(concurrencyLimit(maxConcurrent));
-  app.use(express.json({ limit: bodyLimit }));
 
-  app.post("/mcp", async (req, res) => {
+  // Only POST /mcp does real work, so only it takes a concurrency slot and
+  // reads a body; everything else is answered cheaply below
+  app.post("/mcp", concurrencyLimit(maxConcurrent), express.json({ limit: bodyLimit }), async (req, res) => {
     logMcpDebug("HTTP POST /mcp received, creating new server and transport.");
     const server = createMcpServer();
     const transport = new StreamableHTTPServerTransport({
@@ -181,6 +181,11 @@ export function createHttpApp({
 
   app.get("/mcp", methodNotAllowed);
   app.delete("/mcp", methodNotAllowed);
+
+  // Answer unknown paths and methods in JSON-RPC too, not with Express's HTML page
+  app.use((req, res) => {
+    jsonRpcError(res, 404, -32000, "Not found");
+  });
 
   // Report body-parser failures as JSON-RPC errors instead of HTML pages
   app.use((error, req, res, next) => {

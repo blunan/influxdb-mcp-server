@@ -26,14 +26,14 @@ const INITIALIZE = {
 };
 
 // Raw HTTP request so tests can control the Host header (fetch does not allow it)
-function request(port, { method = "POST", body, headers = {} } = {}) {
+function request(port, { method = "POST", path = "/mcp", body, headers = {} } = {}) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
     const req = http.request(
       {
         host: "127.0.0.1",
         port,
-        path: "/mcp",
+        path,
         method,
         headers: {
           Host: `localhost:${port}`,
@@ -229,7 +229,11 @@ describe("HTTP transport hardening", () => {
   });
 
   describe("concurrency limit", () => {
-    test("answers 503 with Retry-After once the limit is reached", async () => {
+    let port;
+    let held;
+
+    // A server with maxConcurrent 1 whose only slot is held by a request that never finishes
+    beforeAll(async () => {
       let entered;
       const handlerEntered = new Promise((resolve) => (entered = resolve));
       // A server whose connect() never settles holds its request slot open
@@ -250,10 +254,10 @@ describe("HTTP transport hardening", () => {
         const s = app.listen(0, "127.0.0.1", () => resolve(s));
       });
       servers.push(server);
-      const port = server.address().port;
+      port = server.address().port;
 
       const payload = JSON.stringify(INITIALIZE);
-      const held = http.request({
+      held = http.request({
         host: "127.0.0.1",
         port,
         path: "/mcp",
@@ -268,12 +272,38 @@ describe("HTTP transport hardening", () => {
       held.on("error", () => {});
       held.end(payload);
       await handlerEntered;
+    });
 
+    afterAll(() => {
+      held.destroy();
+    });
+
+    test("answers 503 with Retry-After once the limit is reached", async () => {
       const res = await request(port, { body: INITIALIZE });
       expect(res.status).toBe(503);
       expect(res.headers["retry-after"]).toBe("1");
+    });
 
-      held.destroy();
+    test("answers unknown paths with a JSON-RPC 404 without taking a slot", async () => {
+      for (const method of ["GET", "POST"]) {
+        // The malformed body shows that it is not parsed either
+        const res = await request(port, { method, path: "/elsewhere", body: method === "POST" ? "{not json" : undefined });
+        expect(res.status).toBe(404);
+        expect(res.headers["content-type"]).toMatch(/^application\/json/);
+        expect(JSON.parse(res.text)).toEqual({ jsonrpc: "2.0", error: { code: -32000, message: "Not found" }, id: null });
+      }
+    });
+
+    test("answers other methods on /mcp with a JSON-RPC 404 without taking a slot", async () => {
+      const res = await request(port, { method: "PUT", body: INITIALIZE });
+      expect(res.status).toBe(404);
+      expect(JSON.parse(res.text).error.message).toBe("Not found");
+    });
+
+    test.each(["GET", "DELETE"])("answers %s /mcp with 405 without taking a slot", async (method) => {
+      const res = await request(port, { method });
+      expect(res.status).toBe(405);
+      expect(res.headers.allow).toBe("POST");
     });
   });
 
