@@ -350,13 +350,13 @@ This structure allows for better maintainability, easier testing, and clearer se
 
 ## Testing
 
-`npm test` runs the suites that need neither Docker nor InfluxDB: the HTTP transport's Host and Origin validation, authentication and limits, configuration checks, the InfluxDB client's timeouts and size limits, the advertised tools and prompts, paging of the orgs and buckets listings, graceful HTTP shutdown, and the CSV and Flux helpers.
+`npm test` runs the suites that need neither Docker nor InfluxDB: the HTTP transport's Host and Origin validation, authentication and limits, configuration checks, the InfluxDB client's timeouts and size limits, every resource and tool handler against a mocked InfluxDB client, the advertised tools and prompts, paging of the orgs and buckets listings, graceful HTTP shutdown, and the CSV and Flux helpers.
 
 ```bash
 npm test
 ```
 
-The integration suites need an InfluxDB 2.x instance on a loopback address. `scripts/test-influx.sh` starts a throwaway one with Docker Compose (random credentials, `127.0.0.1` only), runs them and removes it again. The tests themselves never talk to Docker and delete only what they created:
+The integration suite needs an InfluxDB 2.x instance on a loopback address. `scripts/test-influx.sh` starts a throwaway one with Docker Compose (random credentials, `127.0.0.1` only), runs it and removes it again. The tests themselves never talk to Docker and delete only what they created:
 
 ```bash
 scripts/test-influx.sh
