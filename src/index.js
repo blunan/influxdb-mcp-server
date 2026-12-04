@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
+import { createServer } from "node:http";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { program } from "commander";
 
 // Import config
 import { validateEnvironment } from "./config/env.js";
-import { resolveHttpConfig } from "./config/http.js";
+import { HTTP_SERVER_OPTIONS, resolveHttpConfig } from "./config/http.js";
 
 // Import utilities
 import { configureLogger } from "./utils/loggerConfig.js";
@@ -72,7 +73,7 @@ if (options.http === undefined) {
   const { port, host, authToken, allowUnauthenticated, allowedHosts, allowedOrigins, maxConcurrent } = config;
   const app = createHttpApp({ createMcpServer, ...config });
 
-  const httpServer = app.listen(port, host, () => {
+  const httpServer = createServer(HTTP_SERVER_OPTIONS, app).listen(port, host, () => {
     const displayHost = host.includes(":") ? `[${host}]` : host;
     console.log(`MCP Streamable HTTP Server listening on http://${displayHost}:${port}/mcp`);
     console.log(

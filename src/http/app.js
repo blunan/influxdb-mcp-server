@@ -188,6 +188,11 @@ export function createHttpApp({
       next(error);
       return;
     }
+    if (error.type === "request.aborted") {
+      // The client disconnected, or the server timed out a slow request, while
+      // the body was still arriving; there is nobody left to answer
+      return;
+    }
     if (error.type === "entity.too.large") {
       jsonRpcError(res, 413, -32600, `Request body exceeds the ${bodyLimit} limit`);
     } else if (error.type === "entity.parse.failed") {

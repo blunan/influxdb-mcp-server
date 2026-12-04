@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseInfluxUrl } from "../src/config/env.js";
+import { resolveHttpConfig } from "../src/config/http.js";
 import { readSecret } from "../src/config/secrets.js";
 
 jest.setTimeout(20000);
@@ -60,6 +61,18 @@ describe("parseInfluxUrl", () => {
     }
     expect(error.message).toContain("must not contain credentials");
     expect(error.message).not.toContain("hunter2");
+  });
+});
+
+describe("MCP_HTTP_BODY_LIMIT", () => {
+  test.each(["0", "0b", "0kb", "0mb", "00mb", " 0MB "])("rejects the zero limit %p", (limit) => {
+    expect(() => resolveHttpConfig({ http: true }, { MCP_HTTP_BODY_LIMIT: limit })).toThrow(
+      "Invalid MCP_HTTP_BODY_LIMIT",
+    );
+  });
+
+  test.each([["1b", "1b"], ["10", "10"], ["512KB", "512kb"], ["10mb", "10mb"]])("accepts %p", (limit, expected) => {
+    expect(resolveHttpConfig({ http: true }, { MCP_HTTP_BODY_LIMIT: limit }).bodyLimit).toBe(expected);
   });
 });
 
