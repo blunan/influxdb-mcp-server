@@ -366,6 +366,30 @@ describe("HTTP transport hardening", () => {
       }
     });
 
+    test("varies on Origin for every response when origins are configured", async () => {
+      const vary = (res) => res.headers.vary;
+      const withoutOrigin = await request(port, { method: "GET" });
+      const allowed = await request(port, { method: "GET", headers: { Origin: ORIGIN } });
+      const unlisted = await request(port, { method: "GET", headers: { Origin: "https://evil.example.com" } });
+      expect(unlisted.status).toBe(403);
+      for (const res of [withoutOrigin, allowed, unlisted]) {
+        expect(vary(res)).toMatch(/(^|,\s*)Origin(,|$)/);
+      }
+    });
+
+    test("adds no Vary: Origin when no origins are configured", async () => {
+      const plainPort = await listen({ allowedOrigins: [] });
+      const res = await request(plainPort, { method: "GET" });
+      expect(res.headers.vary ?? "").not.toMatch(/Origin/);
+    });
+
+    test("matches origins passed to createHttpApp in any case or with a trailing slash", async () => {
+      const mixedPort = await listen({ allowedOrigins: ["https://App.Example.com/"] });
+      const res = await request(mixedPort, { method: "GET", headers: { Origin: ORIGIN } });
+      expect(res.status).not.toBe(403);
+      expect(res.headers["access-control-allow-origin"]).toBe(ORIGIN);
+    });
+
     test("requires authentication for an OPTIONS request that is no preflight", async () => {
       const res = await request(port, { method: "OPTIONS" });
       expect(res.status).toBe(401);
