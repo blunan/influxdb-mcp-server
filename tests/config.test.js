@@ -15,18 +15,36 @@ const SERVER_PATH = path.join(__dirname, "..", "src", "index.js");
 const SECRETS_PATH = path.join(__dirname, "..", "src", "config", "secrets.js");
 const STRONG_TOKEN = "0123456789abcdef0123456789abcdef";
 
-// Run the server with a minimal env and collect stderr until it exits or prints `until`
-function runServer(args, env, until) {
-  return new Promise((resolve) => {
+// Run the server with a minimal env and collect stderr until it exits or prints `until`.
+// A server that neither exits nor prints `until` within timeoutMs is killed
+// (so no process is left behind) and the test fails with the stderr so far.
+function runServer(args, env, until, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SERVER_PATH, ...args], {
       env: { PATH: process.env.PATH, ...env },
     });
     let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
       if (until && stderr.includes(until)) child.kill("SIGTERM");
     });
-    child.on("exit", (code) => resolve({ code, stderr }));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error(`The server did not exit within ${timeoutMs}ms and was killed. stderr:\n${stderr}`));
+      } else {
+        resolve({ code, stderr });
+      }
+    });
   });
 }
 
