@@ -190,10 +190,11 @@ Clients then send `Authorization: Bearer <MCP_AUTH_TOKEN>` with each request. Se
 
 #### CORS
 
-CORS is active only when `MCP_ALLOWED_ORIGINS` is non-empty. Order of checks: access log, security headers, Host validation, Origin validation, CORS headers, `OPTIONS /mcp` preflight, bearer authentication, routes.
+CORS is active only when `MCP_ALLOWED_ORIGINS` is non-empty. Order of checks: access log, security headers, `Vary: Origin`, Host validation, Origin validation, CORS headers, `OPTIONS /mcp` preflight, bearer authentication, routes.
 
+- Every response carries `Vary: Origin`, including those without an `Origin` header and every `403`, so caches never serve one origin's answer to another.
 - An unlisted origin gets `403` with no CORS headers.
-- Every response to a listed origin, errors included, carries `Access-Control-Allow-Origin: <that origin>`, `Vary: Origin` and `Access-Control-Expose-Headers: WWW-Authenticate, Mcp-Session-Id`. It never sends `*` or `Access-Control-Allow-Credentials`.
+- Every response to a listed origin, errors included, carries `Access-Control-Allow-Origin: <that origin>` and `Access-Control-Expose-Headers: WWW-Authenticate, Mcp-Session-Id`. It never sends `*` or `Access-Control-Allow-Credentials`.
 - `OPTIONS /mcp` with an `Origin` header is answered `204` before bearer authentication, because browsers send preflights without credentials. It returns `Access-Control-Allow-Methods: GET, POST, DELETE` (the SDK client sends `GET /mcp` after initialize and expects the `405`), `Access-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID` and `Access-Control-Max-Age: 600`. An `OPTIONS` without `Origin` is not a preflight.
 - Without `MCP_AUTH_TOKEN`, any script on a listed origin can use the InfluxDB token through this server, so startup warns: `MCP_ALLOWED_ORIGINS is set without MCP_AUTH_TOKEN: ...`. Set `MCP_AUTH_TOKEN` when listing origins.
 
