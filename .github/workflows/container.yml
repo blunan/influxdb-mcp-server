@@ -30,7 +30,8 @@ jobs:
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       with:
         image-ref: influxdb-mcp-ci-scan:local
-        version: v0.77.0
+        # Not updated by Dependabot: bump by hand, keeping a 7-day cooldown.
+        version: v0.76.2
         severity: CRITICAL,HIGH
         ignore-unfixed: true
         exit-code: '1'
