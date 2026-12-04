@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EventEmitter } from "node:events";
 import net from "node:net";
+import { takeConsoleCalls } from "./support/console.js";
 import { waitForEvent } from "./support/events.js";
 
 jest.setTimeout(20000);
@@ -615,6 +616,17 @@ describe("HTTP transport hardening", () => {
       const res = await request(port, { body: { ...INITIALIZE, padding: "x".repeat(2048) } });
       expect(res.status).toBe(413);
       expect(JSON.parse(res.text).error.code).toBe(-32600);
+    });
+
+    test("logs errors that quote client headers as one sanitized line", async () => {
+      const res = await request(port, {
+        body: INITIALIZE,
+        headers: { "Content-Type": "application/json; charset=bogus\tfake [ERROR] line" },
+      });
+      expect(res.status).toBe(415);
+      const lines = takeConsoleCalls("error");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^Unhandled HTTP error \(charset\.unsupported\): unsupported charset "BOGUS\?FAKE \[ERROR\] LINE"$/);
     });
 
     test("returns a JSON-RPC parse error for malformed JSON", async () => {
