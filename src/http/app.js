@@ -104,17 +104,26 @@ function concurrencyLimit(maxConcurrent) {
   };
 }
 
+// The SDK runs every message of a batch up to its MAX_BATCH_SIZE (100) and rejects
+// larger ones, so this logs every message that can run (the log is the audit record)
+// while an oversized array cannot write a huge line. MAX_BATCH_SIZE is not part of the
+// SDK's documented API, so it is copied rather than imported; a test pins the value.
+const MAX_LOGGED_RPC_METHODS = 100;
+
 // JSON-RPC methods in a request, with the tool name for tools/call. Arguments,
-// resource URIs and other params are never logged.
+// resource URIs and other params are never logged. Past the cap the rest is only counted.
 function describeRpc(body) {
   const messages = Array.isArray(body) ? body : body && typeof body === "object" ? [body] : [];
-  return messages
-    .filter((message) => message && typeof message.method === "string")
+  const called = messages.filter((message) => message && typeof message.method === "string");
+  const entries = called
+    .slice(0, MAX_LOGGED_RPC_METHODS)
     .map((message) =>
       message.method === "tools/call" && typeof message.params?.name === "string"
         ? `tools/call:${sanitizeForLog(message.params.name)}`
         : sanitizeForLog(message.method),
     );
+  if (called.length > MAX_LOGGED_RPC_METHODS) entries.push(`+${called.length - MAX_LOGGED_RPC_METHODS} more`);
+  return entries;
 }
 
 // One audit line per request: status, duration, client address and the

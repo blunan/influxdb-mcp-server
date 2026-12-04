@@ -189,7 +189,7 @@ Anyone who can reach the HTTP endpoint can read and write InfluxDB with the serv
 - On loopback it rejects requests whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]`, which blocks [DNS rebinding](https://en.wikipedia.org/wiki/DNS_rebinding) attacks from websites open in your browser.
 - It rejects requests from browser origins not listed in `MCP_ALLOWED_ORIGINS` (`403`, without CORS headers).
 - It refuses to listen on any other interface unless `MCP_AUTH_TOKEN` (at least 32 characters) is set, or `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` together with `MCP_ALLOWED_HOSTS`.
-- It caps concurrent requests and logs one line per request to stderr (status, client address, JSON-RPC method and tool name; never arguments or headers).
+- It caps concurrent requests and logs one line per request to stderr (status, client address, JSON-RPC method and tool name of every message of a batch, up to the SDK's limit of 100; never arguments or headers).
 - It bounds how long a client may take to send a request: `408` if the headers take over 10 s or the whole request over 30 s (Node checks every 2 s, so the response can be up to about 2 s late). This covers only receiving the request, so queries running after the body has arrived are unaffected (60 s query timeout). The concurrency slot is released when the client disconnects.
 - Only `POST /mcp` takes a concurrency slot and parses a body. `GET` and `DELETE /mcp` return `405` with `Allow: POST` (the server is stateless). Every other path or method returns a JSON-RPC `404` (`{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not found"},"id":null}`). Authentication runs before routing.
 
