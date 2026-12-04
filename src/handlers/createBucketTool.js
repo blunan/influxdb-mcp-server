@@ -1,7 +1,7 @@
 import { influxJson } from "../utils/influxClient.js";
 
 // Tool: Create Bucket
-export async function createBucket({ name, orgID, retentionPeriodSeconds }) {
+export async function createBucket({ name, orgID, retentionPeriodSeconds }, extra) {
   console.log(`Creating bucket: ${name}, orgID: ${orgID}`);
 
   try {
@@ -18,6 +18,7 @@ export async function createBucket({ name, orgID, retentionPeriodSeconds }) {
     const bucketResponse = await influxJson("/api/v2/buckets", {
       method: "POST",
       body: JSON.stringify(bucketData),
+      signal: extra?.signal,
     });
 
 

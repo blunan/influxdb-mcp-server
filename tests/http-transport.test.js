@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { EventEmitter } from "node:events";
+import { waitForEvent } from "./support/events.js";
 
 jest.setTimeout(20000);
 
@@ -64,6 +66,10 @@ describe("HTTP transport hardening", () => {
   let createMcpServer;
   let resolveHttpConfig;
   const servers = [];
+  // A fake InfluxDB that holds every query open. It emits "received" for each
+  // query and "closed" when the server drops the connection before answering.
+  const influx = new EventEmitter();
+  let influxServer;
 
   async function listen(config) {
     const app = createHttpApp({ createMcpServer, bodyLimit: "4mb", allowedHosts: null, ...config });
@@ -75,6 +81,24 @@ describe("HTTP transport hardening", () => {
   }
 
   beforeAll(async () => {
+    influxServer = http.createServer((req, res) => {
+      res.on("close", () => {
+        if (!res.writableFinished) influx.emit("closed");
+      });
+      influx.emit("received");
+    });
+    await new Promise((resolve) => influxServer.listen(0, "127.0.0.1", resolve));
+    jest.unstable_mockModule("../src/config/env.js", () => ({
+      INFLUXDB_URL: `http://127.0.0.1:${influxServer.address().port}`,
+      INFLUXDB_TOKEN: "test-token",
+      DEFAULT_ORG: undefined,
+      DEFAULT_BUCKET: undefined,
+      MAX_RESPONSE_BYTES: 10 * 1024 * 1024,
+      READ_ONLY: false,
+      ENABLE_QUERY_RESOURCE: false,
+      validateEnvironment: () => {},
+    }));
+
     ({ createHttpApp } = await import("../src/http/app.js"));
     ({ createMcpServer } = await import("../src/server.js"));
     ({ resolveHttpConfig } = await import("../src/config/http.js"));
@@ -82,6 +106,8 @@ describe("HTTP transport hardening", () => {
 
   afterAll(async () => {
     await Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
+    influxServer.closeAllConnections();
+    await new Promise((resolve) => influxServer.close(resolve));
   });
 
   describe("DNS rebinding protection", () => {
@@ -246,6 +272,43 @@ describe("HTTP transport hardening", () => {
       expect(res.headers["retry-after"]).toBe("1");
 
       held.destroy();
+    });
+  });
+
+  describe("client disconnect", () => {
+    test("abandons the InfluxDB query and frees the request slot", async () => {
+      const port = await listen({ maxConcurrent: 1 });
+      const payload = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "query-data", arguments: { org: "o", query: 'from(bucket: "b")' } },
+      });
+
+      const received = waitForEvent(influx, "received", "the query to reach InfluxDB");
+      const closed = waitForEvent(influx, "closed", "the InfluxDB query to be abandoned");
+      const held = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/mcp",
+        method: "POST",
+        headers: {
+          Host: `localhost:${port}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "Content-Length": Buffer.byteLength(payload),
+        },
+      });
+      held.on("error", () => {});
+      held.end(payload);
+      await received;
+
+      held.destroy();
+      await closed;
+
+      const res = await request(port, { body: { jsonrpc: "2.0", id: 3, method: "tools/list", params: {} } });
+      expect(res.status).toBe(200);
+      expect(parseRpc(res.text).result.tools.map((tool) => tool.name)).toContain("query-data");
     });
   });
 

@@ -4,7 +4,7 @@ import { decodeUriParam, fluxString } from "../utils/flux.js";
 import { DEFAULT_ORG } from "../config/env.js";
 
 // Resource: Get Measurements in a Bucket
-export async function bucketMeasurements(uri, { bucketName: rawBucketName }) {
+export async function bucketMeasurements(uri, { bucketName: rawBucketName }, extra) {
   if (!DEFAULT_ORG) {
     console.error("Error: INFLUXDB_ORG environment variable is not set");
     return {
@@ -33,6 +33,7 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
       {
         method: "POST",
         body: queryBody,
+        signal: extra?.signal,
       },
       QUERY_TIMEOUT_MS,
     );

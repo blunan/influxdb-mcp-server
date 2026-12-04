@@ -51,6 +51,8 @@ function describeFetchError(error) {
 // response body as text ("" when there is none, as for a 204). The timeout
 // covers the whole exchange, including reading the body, not just the arrival
 // of response headers. Response bodies are capped at MAX_RESPONSE_BYTES.
+// Aborting options.signal (the MCP request's signal, which fires when the
+// client disconnects or cancels) abandons the request at InfluxDB too.
 export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
   if (typeof endpoint !== "string" || !endpoint.startsWith("/")) {
     throw new Error("InfluxDB API endpoint must start with '/'");
@@ -64,7 +66,17 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
     controller.abort();
   }, timeoutMs);
 
+  // Combine instead of replacing, so the caller's signal is never lost
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+
   const timeoutError = () => new Error(`InfluxDB API request timed out after ${timeoutMs}ms`);
+  const cancelled = () => !timedOut && options.signal?.aborted === true;
+  // The error for an abort we caused or were asked for; undefined for other failures
+  const abortError = () => {
+    if (timedOut) return timeoutError();
+    if (cancelled()) return new Error("InfluxDB request cancelled");
+    return undefined;
+  };
 
   // Failures while reading the body abort the request, which drops the
   // connection when the body is abandoned (e.g. because it is too large)
@@ -73,7 +85,7 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
       return await read();
     } catch (error) {
       controller.abort();
-      throw timedOut ? timeoutError() : error;
+      throw abortError() ?? error;
     }
   };
 
@@ -91,11 +103,14 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
         },
         // Never forward the token to wherever a redirect points
         redirect: "error",
-        signal: controller.signal,
+        signal,
       });
     } catch (error) {
-      console.error(`Error in influxRequest ${method} ${url.split("?")[0]}:`, error.message);
-      throw timedOut ? timeoutError() : describeFetchError(error);
+      // A client that went away is not an error worth logging
+      if (!cancelled()) {
+        console.error(`Error in influxRequest ${method} ${url.split("?")[0]}:`, error.message);
+      }
+      throw abortError() ?? describeFetchError(error);
     }
 
     logMcpDebug(`Response status: ${response.status}`);
