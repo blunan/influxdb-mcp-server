@@ -74,6 +74,8 @@ describe("Paginated orgs and buckets resources", () => {
       await handler()(new URL(uri), { signal });
 
       expect(mockInfluxJson).toHaveBeenCalledTimes(2);
+      // The handler passes the 10 s default as the whole budget
+      expect(mockInfluxJson.mock.calls[0][2]).toBeGreaterThan(9000);
       for (const [, options, timeoutMs] of mockInfluxJson.mock.calls) {
         expect(options.signal).toBe(signal);
         expect(timeoutMs).toBeGreaterThan(0);
@@ -196,6 +198,47 @@ describe("Paginated orgs and buckets resources", () => {
       expect(sent).toBeLessThanOrEqual(3);
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(mockInfluxJson).toHaveBeenCalledTimes(sent);
+    });
+
+    test("counts UTF-8 bytes, not characters, against the cap", async () => {
+      // 400,000 characters of 3 bytes each: about 400 kB as UTF-16 length, 1.2 MB as UTF-8
+      mockInfluxJson.mockResolvedValue({ buckets: [{ id: "a", pad: "\u20ac".repeat(400000) }] });
+
+      await expect(listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 10000 })).rejects.toThrow(
+        "InfluxDB listing exceeded",
+      );
+    });
+
+    test("reports the listing budget when it runs out during a request", async () => {
+      mockInfluxJson.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        throw new Error("InfluxDB API request timed out after 100ms");
+      });
+
+      await expect(listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 100 })).rejects.toThrow(
+        "InfluxDB listing timed out after 100ms",
+      );
+    });
+
+    test("passes an error before the deadline through unchanged", async () => {
+      mockInfluxJson.mockRejectedValue(new Error("InfluxDB API error (500)"));
+
+      await expect(listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 10000 })).rejects.toThrow(
+        "InfluxDB API error (500)",
+      );
+    });
+
+    test("keeps the original error when the caller cancelled past the deadline", async () => {
+      const controller = new AbortController();
+      mockInfluxJson.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        controller.abort();
+        throw new Error("InfluxDB request cancelled");
+      });
+
+      await expect(
+        listAllPages("/api/v2/buckets", "buckets", { signal: controller.signal, timeoutMs: 100 }),
+      ).rejects.toThrow("InfluxDB request cancelled");
     });
 
     test("a huge page that ignores the limit is returned whole after one request", async () => {
