@@ -22,6 +22,12 @@ COPY --from=build /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
 
+# The base digest can lag Debian security fixes. Dependabot bumps the digest and
+# this picks up fixes released in between.
+RUN DEBIAN_FRONTEND=noninteractive apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 # The server needs neither npm nor corepack, and their bundled packages carry
 # most of the image's known vulnerabilities
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
