@@ -610,6 +610,48 @@ describe("HTTP transport hardening", () => {
       expect(parseRpc(res.text).result.serverInfo.name).toBe("InfluxDB");
     });
 
+    // POST a batch and return the rpc= part of its access log line and the response
+    const loggedRpc = async (body) => {
+      const lines = [];
+      const spy = jest.spyOn(console, "log").mockImplementation((...args) => lines.push(args.join(" ")));
+      let res;
+      try {
+        res = await request(port, { body });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } finally {
+        spy.mockRestore();
+      }
+      const access = lines.filter((line) => line.startsWith("HTTP POST /mcp"));
+      expect(access).toHaveLength(1);
+      return { rpc: access[0].match(/ rpc=(.+)$/)[1], res };
+    };
+    const pings = (count) => Array.from({ length: count }, (_, i) => ({ jsonrpc: "2.0", id: i, method: `m${i}` }));
+    const names = (count) => Array.from({ length: count }, (_, i) => `m${i}`);
+
+    test("logs every method of a batch of 100, the most the SDK runs", async () => {
+      const { rpc } = await loggedRpc(pings(100));
+      expect(rpc).toBe(names(100).join(","));
+    });
+
+    test("pins the logged batch size to the SDK limit", async () => {
+      const { res } = await loggedRpc(pings(101));
+      expect(res.status).toBe(400);
+      expect(res.text).toContain("must not exceed 100");
+    });
+
+    test("logs 100 methods of a larger batch and counts the rest", async () => {
+      const { rpc, res } = await loggedRpc(pings(150));
+      expect(res.status).toBe(400);
+      expect(rpc).toBe([...names(100), "+50 more"].join(","));
+    });
+
+    test("logs a tool call that follows 16 other messages", async () => {
+      const call = { jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "no-such-tool", arguments: {} } };
+      const { rpc } = await loggedRpc([...pings(16), call]);
+      expect(rpc.split(",")).toHaveLength(17);
+      expect(rpc.endsWith(",tools/call:no-such-tool")).toBe(true);
+    });
+
     test("logs the tool name but never its arguments", async () => {
       const lines = [];
       const spy = jest.spyOn(console, "log").mockImplementation((...args) => lines.push(args.join(" ")));
