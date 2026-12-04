@@ -5,3 +5,5 @@ build/
 .aider*
 .npmrc
 .DS_Store
+*.env
+coverage/
