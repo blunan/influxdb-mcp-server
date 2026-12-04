@@ -15,7 +15,13 @@ describe("Hardening: helpers and resource handlers", () => {
   let resolveHttpConfig;
   let executeQuery;
   let bucketMeasurements;
+  let listOrganizations;
+  let listBuckets;
+  let writeData;
+  let createBucket;
+  let sanitizeForLog;
   let mockInfluxRequest;
+  let mockInfluxJson;
 
   beforeAll(async () => {
     jest.unstable_mockModule("../src/utils/influxClient.js", () => ({
@@ -41,11 +47,83 @@ describe("Hardening: helpers and resource handlers", () => {
     ({ resolveHttpConfig } = await import("../src/config/http.js"));
     ({ executeQuery } = await import("../src/handlers/queryHandler.js"));
     ({ bucketMeasurements } = await import("../src/handlers/measurementsHandler.js"));
-    ({ influxRequest: mockInfluxRequest } = await import("../src/utils/influxClient.js"));
+    ({ listOrganizations } = await import("../src/handlers/organizationsHandler.js"));
+    ({ listBuckets } = await import("../src/handlers/bucketsHandler.js"));
+    ({ writeData } = await import("../src/handlers/writeDataTool.js"));
+    ({ createBucket } = await import("../src/handlers/createBucketTool.js"));
+    ({ sanitizeForLog } = await import("../src/utils/loggerConfig.js"));
+    ({ influxRequest: mockInfluxRequest, influxJson: mockInfluxJson } = await import("../src/utils/influxClient.js"));
   });
 
   beforeEach(() => {
     mockInfluxRequest.mockReset();
+    mockInfluxJson.mockReset();
+  });
+
+  describe("log sanitizing", () => {
+    // What an InfluxDB error body could carry: a forged log line and a terminal escape
+    const hostile = "boom\nforged [ERROR] line\r\x1b[31m\u2028end";
+    const upstreamError = () => new Error(`InfluxDB API Error (500): ${hostile}`);
+
+    test("sanitizeForLog keeps printable ASCII on one line and bounds the length", () => {
+      expect(sanitizeForLog(hostile)).toBe("boom?forged [ERROR] line??[31m?end");
+      expect(sanitizeForLog(hostile)).not.toMatch(/[^\x20-\x7e]/);
+      expect(sanitizeForLog("x".repeat(100))).toHaveLength(64);
+      expect(sanitizeForLog("x".repeat(100), 10)).toBe("x".repeat(10));
+      expect(sanitizeForLog(undefined)).toBe("undefined");
+    });
+
+    const handlers = [
+      ["query resource", () => {
+        mockInfluxRequest.mockRejectedValueOnce(upstreamError());
+        return executeQuery(new URL("influxdb://query/o/q"), { orgName: "o", fluxQuery: "q" });
+      }],
+      ["measurements resource", () => {
+        mockInfluxRequest.mockRejectedValueOnce(upstreamError());
+        return bucketMeasurements(new URL("influxdb://bucket/b/measurements"), { bucketName: "b" });
+      }],
+      ["orgs resource", () => {
+        mockInfluxJson.mockRejectedValueOnce(upstreamError());
+        return listOrganizations(new URL("influxdb://orgs"));
+      }],
+      ["buckets resource", () => {
+        mockInfluxJson.mockRejectedValueOnce(upstreamError());
+        return listBuckets(new URL("influxdb://buckets"));
+      }],
+      ["write-data tool", () => {
+        mockInfluxRequest.mockRejectedValueOnce(upstreamError());
+        return writeData({ org: "o", bucket: "b", data: "m v=1" });
+      }],
+      ["create-bucket tool", () => {
+        mockInfluxJson.mockRejectedValueOnce(upstreamError());
+        return createBucket({ name: "b", orgID: "0123456789abcdef" });
+      }],
+    ];
+
+    test.each(handlers)("the %s logs an upstream error as one sanitized line", async (_name, run) => {
+      await run();
+      const lines = takeConsoleCalls("error");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("InfluxDB API Error (500): boom?forged [ERROR] line??[31m?end");
+      expect(lines[0]).not.toMatch(/[^\x20-\x7e]/);
+    });
+
+    test("handlers do not log org, bucket or query names unless debug logging is enabled", async () => {
+      const log = jest.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        mockInfluxRequest.mockResolvedValue("");
+        mockInfluxJson.mockResolvedValue({});
+        await executeQuery(new URL("influxdb://query/secret-org/q"), { orgName: "secret-org", fluxQuery: "q" });
+        await bucketMeasurements(new URL("influxdb://bucket/secret-bucket/measurements"), {
+          bucketName: "secret-bucket",
+        });
+        await writeData({ org: "secret-org", bucket: "secret-bucket", data: "m v=1" });
+        await createBucket({ name: "secret-bucket", orgID: "0123456789abcdef" });
+        expect(log).not.toHaveBeenCalled();
+      } finally {
+        log.mockRestore();
+      }
+    });
   });
 
   describe("parseCsvRows", () => {

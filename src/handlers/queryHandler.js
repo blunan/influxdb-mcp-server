@@ -1,13 +1,14 @@
 import { influxRequest, QUERY_TIMEOUT_MS } from "../utils/influxClient.js";
 import { parseFluxCsv } from "../utils/csv.js";
 import { decodeUriParam } from "../utils/flux.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: Query data as a resource
 export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }, extra) {
   try {
     const orgName = decodeUriParam("orgName", rawOrgName);
     const decodedQuery = decodeUriParam("fluxQuery", fluxQuery);
-    console.log(`Query resource for org: ${orgName}, query length: ${decodedQuery.length}`);
+    logMcpDebug(`Query resource for org: ${sanitizeForLog(orgName, 255)}, query length: ${decodedQuery.length}`);
 
     const responseText = await influxRequest(
       `/api/v2/query?org=${encodeURIComponent(orgName)}`,
@@ -37,7 +38,7 @@ export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }, extr
       }],
     };
   } catch (error) {
-    console.error(`Error in query resource: ${error.message}`);
+    console.error(`Error in query resource: ${sanitizeForLog(error.message, 500)}`);
     return {
       contents: [{
         uri: uri.href,

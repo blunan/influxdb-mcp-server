@@ -1,5 +1,6 @@
 import { influxRequest, WRITE_TIMEOUT_MS } from "../utils/influxClient.js";
 import { DEFAULT_ORG, DEFAULT_BUCKET } from "../config/env.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Tool: Write Data
 export async function writeData({ org: orgParam, bucket: bucketParam, data, precision }, extra) {
@@ -19,7 +20,7 @@ export async function writeData({ org: orgParam, bucket: bucketParam, data, prec
     };
   }
 
-  console.log(`Writing to org: ${org}, bucket: ${bucket}, data length: ${data.length}`);
+  logMcpDebug(`Writing to org: ${sanitizeForLog(org, 255)}, bucket: ${sanitizeForLog(bucket, 255)}, data length: ${data.length}`);
 
   try {
     const params = new URLSearchParams({ org, bucket });
@@ -45,7 +46,7 @@ export async function writeData({ org: orgParam, bucket: bucketParam, data, prec
       }],
     };
   } catch (error) {
-    console.error(`Write-data tool error: ${error.message}`);
+    console.error(`Write-data tool error: ${sanitizeForLog(error.message, 500)}`);
     return {
       content: [{
         type: "text",

@@ -1,5 +1,5 @@
 import { influxJson } from "../utils/influxClient.js";
-import { logMcpDebug } from "../utils/loggerConfig.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: List Buckets
 export async function listBuckets(uri, extra) {
@@ -19,7 +19,7 @@ export async function listBuckets(uri, extra) {
       }],
     };
   } catch (error) {
-    console.error("Error in list buckets resource:", error.message);
+    console.error("Error in list buckets resource:", sanitizeForLog(error.message, 500));
 
     return {
       contents: [{
