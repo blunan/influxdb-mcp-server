@@ -25,10 +25,19 @@ export const MAX_PAGES = 100;
 // may be skipped or repeated.
 export async function listAllPages(endpoint, key, { signal, timeoutMs }) {
   const deadline = Date.now() + timeoutMs;
-  const request = (path) => {
+  const request = async (path) => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error(`InfluxDB listing timed out after ${timeoutMs}ms`);
-    return influxJson(path, { signal }, remaining);
+    try {
+      return await influxJson(path, { signal }, remaining);
+    } catch (error) {
+      // The request's own timeout is the remaining budget, so a failure at or past the
+      // deadline means the budget ran out; report the listing's budget, not the leftover
+      if (Date.now() >= deadline && !signal?.aborted) {
+        throw new Error(`InfluxDB listing timed out after ${timeoutMs}ms`, { cause: error });
+      }
+      throw error;
+    }
   };
 
   let items = [];
@@ -36,7 +45,7 @@ export async function listAllPages(endpoint, key, { signal, timeoutMs }) {
   for (let page = 0; page < MAX_PAGES; page++) {
     const data = await request(`${endpoint}?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`);
     const batch = Array.isArray(data?.[key]) ? data[key] : [];
-    bytes += JSON.stringify(batch).length;
+    bytes += Buffer.byteLength(JSON.stringify(batch));
     if (bytes > MAX_RESPONSE_BYTES) throw new Error(`InfluxDB listing exceeded ${MAX_RESPONSE_BYTES} bytes`);
     // concat, not push(...batch): a huge batch would overflow the argument limit
     items = page === 0 ? batch : items.concat(batch);
