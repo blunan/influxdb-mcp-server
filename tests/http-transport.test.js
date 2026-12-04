@@ -723,16 +723,19 @@ describe("HTTP transport hardening", () => {
       const child = spawn(process.execPath, [SERVER_PATH, "--http", String(port)], {
         env: { PATH: process.env.PATH, INFLUXDB_TOKEN: "test-token" },
       });
+      const exited = new Promise((resolve) => child.on("exit", resolve));
       try {
         await new Promise((resolve, reject) => {
           const guard = setTimeout(() => reject(new Error("The CLI did not start within 5s")), 5000);
+          let stderr = "";
           child.stderr.on("data", (chunk) => {
-            if (String(chunk).includes("listening on")) {
+            stderr += chunk;
+            if (stderr.includes("listening on")) {
               clearTimeout(guard);
               resolve();
             }
           });
-          child.on("exit", () => reject(new Error("The CLI exited before it was listening")));
+          exited.then(() => reject(new Error("The CLI exited before it was listening")));
         });
         // The production headersTimeout is 10 s, enforced within the 2 s check interval
         const answer = await new Promise((resolve, reject) => {
@@ -752,10 +755,11 @@ describe("HTTP transport hardening", () => {
         });
         expect(answer).toMatch(/^HTTP\/1\.1 408 /);
       } finally {
-        child.removeAllListeners("exit");
         child.kill("SIGTERM");
+        await exited;
       }
-    });
+      // Startup (5 s) plus the stalled connection (15 s) can reach the file's 20 s default
+    }, 30000);
 
     test("listens on loopback by default and exits cleanly on SIGTERM", async () => {
       const port = 39000 + Math.floor(Math.random() * 1000);
