@@ -10,6 +10,7 @@ const STRONG_TOKEN = "0123456789abcdef0123456789abcdef";
 describe("Hardening: helpers and resource handlers", () => {
   let parseCsvRows;
   let parseFluxCsv;
+  let extractFluxColumn;
   let fluxString;
   let decodeUriParam;
   let resolveHttpConfig;
@@ -42,7 +43,7 @@ describe("Hardening: helpers and resource handlers", () => {
       validateEnvironment: () => {},
     }));
 
-    ({ parseCsvRows, parseFluxCsv } = await import("../src/utils/csv.js"));
+    ({ parseCsvRows, parseFluxCsv, extractFluxColumn } = await import("../src/utils/csv.js"));
     ({ fluxString, decodeUriParam } = await import("../src/utils/flux.js"));
     ({ resolveHttpConfig } = await import("../src/config/http.js"));
     ({ executeQuery } = await import("../src/handlers/queryHandler.js"));
@@ -143,6 +144,16 @@ describe("Hardening: helpers and resource handlers", () => {
     test("keeps a final row without a trailing newline", () => {
       expect(parseCsvRows("a\n1")).toEqual([["a"], ["1"]]);
     });
+
+    test("keeps empty fields, a trailing comma and text after a closing quote", () => {
+      expect(parseCsvRows("a,,b,\n")).toEqual([["a", "", "b", ""]]);
+      expect(parseCsvRows("a,")).toEqual([["a", ""]]);
+      expect(parseCsvRows('"ab"cd,"e""f"g\n')).toEqual([["abcd", 'e"fg']]);
+    });
+
+    test("treats an unterminated quote as running to the end of the text", () => {
+      expect(parseCsvRows('a,"b,c\nd')).toEqual([["a", "b,c\nd"]]);
+    });
   });
 
   describe("parseFluxCsv", () => {
@@ -163,9 +174,60 @@ describe("Hardening: helpers and resource handlers", () => {
       expect(tables[1].records[0].host).toBe("server01");
     });
 
+    test("only an unquoted leading # starts an annotation row", () => {
+      const text =
+        "#datatype,string,string\n" +
+        ",result,note\n" +
+        '"#not-an-annotation",_result,quoted\n' +
+        "#group,false,false\n" +
+        ",result,note\n" +
+        "#x,_result,skipped\n";
+
+      const tables = parseFluxCsv(text);
+      expect(tables).toHaveLength(2);
+      expect(tables[0].records).toEqual([{ "": "#not-an-annotation", result: "_result", note: "quoted" }]);
+      expect(tables[1].records).toEqual([]);
+    });
+
+    test("ragged rows: missing fields are undefined and extra fields are dropped", () => {
+      const [table] = parseFluxCsv("a,b,c\n1,2\n1,2,3,4\n");
+
+      expect(table.records).toHaveLength(2);
+      expect(table.records[0]).toEqual({ a: "1", b: "2", c: undefined });
+      expect(Object.keys(table.records[0])).toEqual(["a", "b", "c"]);
+      expect(table.records[1]).toEqual({ a: "1", b: "2", c: "3" });
+    });
+
     test("returns no tables for an empty response", () => {
       expect(parseFluxCsv("")).toEqual([]);
       expect(parseFluxCsv("\r\n")).toEqual([]);
+    });
+  });
+
+  describe("extractFluxColumn", () => {
+    test("collects the trimmed, non-empty values of a column from every table", () => {
+      const text =
+        "#datatype,string,long,string\r\n" +
+        ",result,table, _value \r\n" +
+        ",,0, cpu \r\n" +
+        ",,0,\r\n" +
+        "\r\n" +
+        ",result,table,_value\r\n" +
+        ",,1,mem\r\n" +
+        "\r\n" +
+        ",result,table,other\r\n" +
+        ",,2,ignored\r\n";
+
+      expect(extractFluxColumn(text, "_value")).toEqual(["cpu", "mem"]);
+    });
+
+    test("tolerates ragged rows and quoted values", () => {
+      expect(extractFluxColumn(',result,_value\n,x\n,y,"a,b"\n', "_value")).toEqual(["a,b"]);
+    });
+
+    test("returns nothing without the column or for an empty response", () => {
+      expect(extractFluxColumn(",result,table\n,,0\n", "_value")).toEqual([]);
+      expect(extractFluxColumn("", "_value")).toEqual([]);
     });
   });
 
