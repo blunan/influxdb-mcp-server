@@ -1,9 +1,8 @@
 # Dockerfile for InfluxDB MCP Server
-# Base image pinned by digest (node:26-alpine, multi-arch index) so builds are
-# reproducible; update the tag and digest together.
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
-
-ENV NODE_ENV=production
+# Both stages use the same base image, pinned by digest (node:26-trixie-slim,
+# multi-arch index) so builds are reproducible; update the tag and digest
+# together.
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build
 
 WORKDIR /app
 
@@ -11,11 +10,25 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-# Copy source code (owned by root, so the runtime user cannot modify it)
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+
+ENV NODE_ENV=production
+
+WORKDIR /app
+
+# Files are owned by root, so the runtime user cannot modify them.
+# package.json is read at runtime for the server version.
+COPY --from=build /app/node_modules ./node_modules
+COPY package.json ./
 COPY src ./src
 
-# Run as the unprivileged user provided by the base image
-USER node
+# The server needs neither npm nor corepack, and their bundled packages carry
+# most of the image's known vulnerabilities
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
+# Run as the unprivileged `node` user of the base image (uid/gid 1000). The
+# numeric ID lets Kubernetes verify runAsNonRoot.
+USER 1000:1000
 
 # Entrypoint for MCP server (using stdio transport). For HTTP inside a
 # container, pass e.g. `--http 3000 --host 0.0.0.0` and set MCP_AUTH_TOKEN.
