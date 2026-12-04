@@ -32,7 +32,7 @@ startCommand:
       if (config.influxdbUrl) env.INFLUXDB_URL = config.influxdbUrl;
       if (config.influxdbOrg) env.INFLUXDB_ORG = config.influxdbOrg;
       if (config.influxdbBucket) env.INFLUXDB_BUCKET = config.influxdbBucket;
-      if (typeof config.influxdbReadOnly === 'boolean') env.INFLUXDB_READ_ONLY = String(config.influxdbReadOnly);
+      if (config.influxdbReadOnly != null) env.INFLUXDB_READ_ONLY = String(config.influxdbReadOnly);
       return { command: 'node', args: ['src/index.js'], env };
     }
   exampleConfig:
