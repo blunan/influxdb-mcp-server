@@ -60,7 +60,14 @@ The integration suites read the instance from:
 
 Without these variables the suites are skipped. Set `REQUIRE_INFLUX_TESTS=1` (as CI does) to make that a failure instead.
 
-`scripts/test-influx.sh` starts `docker-compose.test.yml` as the `influxdb-mcp-test` Compose project: a digest-pinned `influxdb:2.7`, published on `127.0.0.1` only, with random credentials and data on tmpfs. It removes that project when the run ends. In CI the same image runs as a GitHub Actions service container.
+`scripts/test-influx.sh` starts `docker-compose.test.yml` as the `influxdb-mcp-test` Compose project: a digest-pinned `influxdb:2.7`, published on `127.0.0.1` only, with random credentials and data on tmpfs. It removes that project when the run ends. In CI the same image runs as a GitHub Actions service container. Dependabot does not update that digest: bump it by hand together with `docker-compose.test.yml`.
+
+## CI and audit
+
+- `npm audit signatures` and `npm audit --audit-level=moderate` run in CI and cover dev dependencies too.
+- The Container workflow (`container.yml`) builds the image and scans it with Trivy (CRITICAL,HIGH, `ignore-unfixed`); findings fail the job. About 50 unfixed Debian High findings in the base image are not reported. The Trivy `version` input (currently v0.76.2) is bumped by hand.
+- Every job has `timeout-minutes`. Pull requests cancel superseded runs; every push to main runs.
+- Jest runs native ESM with no transform (`NODE_OPTIONS=--experimental-vm-modules`); there is no TypeScript toolchain.
 
 ## Cleanup
 
