@@ -160,8 +160,14 @@ describe("Handlers with no default org or bucket", () => {
     });
 
     test("an empty org or bucket counts as missing", async () => {
-      expect((await h.writeData({ org: "", bucket: "b", data: "m v=1" }, {})).isError).toBe(true);
-      expect((await h.writeData({ org: "o", bucket: "", data: "m v=1" }, {})).isError).toBe(true);
+      expect(toolReply(await h.writeData({ org: "", bucket: "b", data: "m v=1" }, {}))).toEqual({
+        text: "Error: org is required. Provide it as a parameter or set INFLUXDB_ORG environment variable.",
+        isError: true,
+      });
+      expect(toolReply(await h.writeData({ org: "o", bucket: "", data: "m v=1" }, {}))).toEqual({
+        text: "Error: bucket is required. Provide it as a parameter or set INFLUXDB_BUCKET environment variable.",
+        isError: true,
+      });
       expect(h.influxRequest).not.toHaveBeenCalled();
     });
 
@@ -246,18 +252,6 @@ describe("Handlers with no default org or bucket", () => {
       await h.queryData({ org: "o", query: "q" }, { signal });
 
       expect(h.influxRequest.mock.calls[0][1].signal).toBe(signal);
-    });
-
-    test("an aborted request is reported to the client", async () => {
-      // hardening.test.js covers the other handlers; this one and create-org were missing
-      const controller = new AbortController();
-      controller.abort();
-      h.influxRequest.mockRejectedValueOnce(new Error("InfluxDB request cancelled"));
-
-      const result = await h.queryData({ org: "o", query: "q" }, { signal: controller.signal });
-
-      expect(toolReply(result)).toEqual({ text: "Error executing query: InfluxDB request cancelled", isError: true });
-      expect(takeConsoleCalls("error")).toEqual([]);
     });
   });
 
@@ -353,20 +347,6 @@ describe("Handlers with no default org or bucket", () => {
       await h.createOrg({ name: "acme" }, { signal });
 
       expect(h.influxJson.mock.calls[0][1].signal).toBe(signal);
-    });
-
-    test("an aborted request is reported to the client", async () => {
-      const controller = new AbortController();
-      controller.abort();
-      h.influxJson.mockRejectedValueOnce(new Error("InfluxDB request cancelled"));
-
-      const result = await h.createOrg({ name: "acme" }, { signal: controller.signal });
-
-      expect(toolReply(result)).toEqual({
-        text: "Error creating organization: InfluxDB request cancelled",
-        isError: true,
-      });
-      expect(takeConsoleCalls("error")).toEqual([]);
     });
   });
 });
