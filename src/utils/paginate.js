@@ -24,16 +24,18 @@ export const MAX_PAGES = 100;
 // created or deleted mid-listing can shift items across a page boundary, so one
 // may be skipped or repeated.
 export async function listAllPages(endpoint, key, { signal, timeoutMs }) {
-  const deadline = Date.now() + timeoutMs;
+  // performance.now() is monotonic, so clock steps cannot stretch or cut the budget
+  const deadline = performance.now() + timeoutMs;
   const request = async (path) => {
-    const remaining = deadline - Date.now();
+    const remaining = deadline - performance.now();
     if (remaining <= 0) throw new Error(`InfluxDB listing timed out after ${timeoutMs}ms`);
     try {
-      return await influxJson(path, { signal }, remaining);
+      return await influxJson(path, { signal }, Math.ceil(remaining));
     } catch (error) {
-      // The request's own timeout is the remaining budget, so a failure at or past the
-      // deadline means the budget ran out; report the listing's budget, not the leftover
-      if (Date.now() >= deadline && !signal?.aborted) {
+      // The request's own timeout is the remaining budget, so its TimeoutError means the
+      // listing budget ran out; report that budget. Any other failure (a 401, an oversized
+      // response, a cancellation) is the real cause and passes through unchanged
+      if (error?.name === "TimeoutError") {
         throw new Error(`InfluxDB listing timed out after ${timeoutMs}ms`, { cause: error });
       }
       throw error;

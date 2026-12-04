@@ -101,7 +101,10 @@ describe("influxRequest timeouts and limits", () => {
   });
 
   test("times out when response headers never arrive", async () => {
-    await expect(influxRequest("/headers-hang", {}, 200)).rejects.toThrow("timed out after 200ms");
+    await expect(influxRequest("/headers-hang", {}, 200)).rejects.toMatchObject({
+      name: "TimeoutError",
+      message: "InfluxDB API request timed out after 200ms",
+    });
     expect(takeConsoleCalls("error")).toEqual([
       expect.stringMatching(/^Error in influxRequest GET http:\/\/127\.0\.0\.1:\d+\/headers-hang: /),
     ]);
