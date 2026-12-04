@@ -10,8 +10,9 @@ export const DEFAULT_BODY_LIMIT = "4mb";
 export const DEFAULT_MAX_CONCURRENT = 32;
 export const MIN_AUTH_TOKEN_LENGTH = 32;
 // On SIGINT/SIGTERM, how long requests in flight may keep running before
-// their connections are closed
-export const SHUTDOWN_GRACE_MS = 10_000;
+// their connections are closed. Kept below Docker's default 10 s stop timeout,
+// so the forced close runs before SIGKILL arrives.
+export const SHUTDOWN_GRACE_MS = 8_000;
 
 // Bounds on how long a client may take to send its request, so slow or
 // stalled connections cannot hold concurrency slots. requestTimeout covers
