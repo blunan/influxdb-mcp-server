@@ -9,6 +9,7 @@ const MAX_BYTES = 1024;
 
 describe("influxRequest timeouts and limits", () => {
   let influxRequest;
+  let influxJson;
   let server;
 
   beforeAll(async () => {
@@ -21,6 +22,10 @@ describe("influxRequest timeouts and limits", () => {
       }
       if (req.url === "/no-content") {
         res.writeHead(204).end();
+        return;
+      }
+      if (req.url === "/json") {
+        res.writeHead(200, { "Content-Type": "application/json" }).end('{"ok":true}');
         return;
       }
       if (req.url === "/exact-limit") {
@@ -64,7 +69,7 @@ describe("influxRequest timeouts and limits", () => {
       ENABLE_QUERY_RESOURCE: false,
       validateEnvironment: () => {},
     }));
-    ({ influxRequest } = await import("../src/utils/influxClient.js"));
+    ({ influxRequest, influxJson } = await import("../src/utils/influxClient.js"));
   });
 
   afterAll(async () => {
@@ -80,13 +85,24 @@ describe("influxRequest timeouts and limits", () => {
   });
 
   test("times out when the response body stalls", async () => {
-    const response = await influxRequest("/body-hang", {}, 200);
-    await expect(response.text()).rejects.toThrow("timed out after 200ms");
+    await expect(influxRequest("/body-hang", {}, 200)).rejects.toThrow("timed out after 200ms");
   });
 
-  test("resolves 204 responses without reading a body", async () => {
-    const response = await influxRequest("/no-content", { method: "POST" }, 200);
-    expect(response.status).toBe(204);
+  test("resolves 204 responses to an empty body", async () => {
+    await expect(influxRequest("/no-content", { method: "POST" }, 200)).resolves.toBe("");
+  });
+
+  test("influxJson parses the response body", async () => {
+    await expect(influxJson("/json", {}, 2000)).resolves.toEqual({ ok: true });
+  });
+
+  test("influxJson reports a body that is not JSON", async () => {
+    await expect(influxJson("/exact-limit", {}, 2000)).rejects.toThrow(SyntaxError);
+  });
+
+  test("influxJson passes errors and timeouts through", async () => {
+    await expect(influxJson("/bad", {}, 200)).rejects.toThrow("InfluxDB API Error (400): bad request");
+    await expect(influxJson("/body-hang", {}, 200)).rejects.toThrow("timed out after 200ms");
   });
 
   test("includes the InfluxDB error body in failures", async () => {
@@ -94,19 +110,16 @@ describe("influxRequest timeouts and limits", () => {
   });
 
   test("reads bodies up to the size limit", async () => {
-    const response = await influxRequest("/exact-limit", {}, 2000);
-    await expect(response.text()).resolves.toHaveLength(MAX_BYTES);
+    await expect(influxRequest("/exact-limit", {}, 2000)).resolves.toHaveLength(MAX_BYTES);
   });
 
   test("rejects bodies whose Content-Length exceeds the limit", async () => {
-    const response = await influxRequest("/oversize-declared", {}, 2000);
-    await expect(response.text()).rejects.toThrow(`InfluxDB response exceeded ${MAX_BYTES} bytes`);
+    await expect(influxRequest("/oversize-declared", {}, 2000)).rejects.toThrow(`InfluxDB response exceeded ${MAX_BYTES} bytes`);
   });
 
   test("stops reading a streamed body once it exceeds the limit", async () => {
-    const response = await influxRequest("/oversize-endless", {}, 5000);
     const started = Date.now();
-    await expect(response.json()).rejects.toThrow(`InfluxDB response exceeded ${MAX_BYTES} bytes`);
+    await expect(influxJson("/oversize-endless", {}, 5000)).rejects.toThrow(`InfluxDB response exceeded ${MAX_BYTES} bytes`);
     expect(Date.now() - started).toBeLessThan(4000);
   });
 

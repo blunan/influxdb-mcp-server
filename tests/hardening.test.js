@@ -17,11 +17,10 @@ describe("Hardening: helpers and resource handlers", () => {
   let bucketMeasurements;
   let mockInfluxRequest;
 
-  const csvResponse = (text) => ({ ok: true, status: 200, text: async () => text });
-
   beforeAll(async () => {
     jest.unstable_mockModule("../src/utils/influxClient.js", () => ({
       influxRequest: jest.fn(),
+      influxJson: jest.fn(),
       DEFAULT_TIMEOUT_MS: 10000,
       WRITE_TIMEOUT_MS: 30000,
       QUERY_TIMEOUT_MS: 60000,
@@ -237,7 +236,7 @@ describe("Hardening: helpers and resource handlers", () => {
 
   describe("query resource", () => {
     test("parses CRLF, annotated, multi-table CSV into clean records", async () => {
-      mockInfluxRequest.mockResolvedValueOnce(csvResponse(
+      mockInfluxRequest.mockResolvedValueOnce(
         "#datatype,string,long,string,double\r\n" +
           ",result,table,host,_value\r\n" +
           ',_result,0,"server,01",1.5\r\n' +
@@ -245,7 +244,7 @@ describe("Hardening: helpers and resource handlers", () => {
           "#datatype,string,long,string\r\n" +
           ",result,table,region\r\n" +
           ",_result,1,eu\r\n",
-      ));
+      );
 
       const query = 'from(bucket: "b") |> range(start: -1h)';
       const uri = new URL(`influxdb://query/test-org/${encodeURIComponent(query)}`);
@@ -262,7 +261,7 @@ describe("Hardening: helpers and resource handlers", () => {
     });
 
     test("decodes the org name instead of double-encoding it", async () => {
-      mockInfluxRequest.mockResolvedValueOnce(csvResponse(""));
+      mockInfluxRequest.mockResolvedValueOnce("");
 
       const result = await executeQuery(new URL("influxdb://query/my%20org/q"), {
         orgName: "my%20org",
@@ -283,7 +282,7 @@ describe("Hardening: helpers and resource handlers", () => {
 
   describe("measurements resource", () => {
     test("escapes the bucket name inside the Flux query", async () => {
-      mockInfluxRequest.mockResolvedValueOnce(csvResponse(",result,table,_value\r\n,,0,cpu\r\n"));
+      mockInfluxRequest.mockResolvedValueOnce(",result,table,_value\r\n,,0,cpu\r\n");
 
       const bucketName = encodeURIComponent('evil") |> drop() //${x}');
       const result = await bucketMeasurements(new URL(`influxdb://bucket/${bucketName}/measurements`), {
@@ -299,9 +298,9 @@ describe("Hardening: helpers and resource handlers", () => {
     });
 
     test("collects measurements across multiple tables", async () => {
-      mockInfluxRequest.mockResolvedValueOnce(csvResponse(
+      mockInfluxRequest.mockResolvedValueOnce(
         ",result,table,_value\r\n,,0,cpu\r\n\r\n,result,table,_value\r\n,,1,mem\r\n",
-      ));
+      );
 
       const result = await bucketMeasurements(new URL("influxdb://bucket/b/measurements"), { bucketName: "b" });
       expect(JSON.parse(result.contents[0].text).measurements).toEqual(["cpu", "mem"]);

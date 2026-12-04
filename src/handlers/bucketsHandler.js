@@ -1,11 +1,10 @@
-import { influxRequest } from "../utils/influxClient.js";
+import { influxJson } from "../utils/influxClient.js";
 import { logMcpDebug } from "../utils/loggerConfig.js";
 
 // Resource: List Buckets
 export async function listBuckets(uri) {
   try {
-    const response = await influxRequest("/api/v2/buckets", {}, 5000);
-    const data = await response.json();
+    const data = await influxJson("/api/v2/buckets", {}, 5000);
     logMcpDebug(`Found ${data.buckets?.length || 0} buckets`);
 
     // Return an empty list when there are none, otherwise the API response

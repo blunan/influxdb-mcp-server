@@ -13,7 +13,7 @@ export async function queryData({ org: orgParam, query }) {
   }
 
   try {
-    const response = await influxRequest(
+    const responseText = await influxRequest(
       `/api/v2/query?org=${encodeURIComponent(org)}`,
       {
         method: "POST",
@@ -22,7 +22,6 @@ export async function queryData({ org: orgParam, query }) {
       QUERY_TIMEOUT_MS,
     );
 
-    const responseText = await response.text();
 
     return {
       content: [{
