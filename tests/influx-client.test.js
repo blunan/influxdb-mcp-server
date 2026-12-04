@@ -210,11 +210,27 @@ describe("influxRequest timeouts and limits", () => {
     });
 
     test("rejects without a request when the signal is already aborted", async () => {
-      const controller = new AbortController();
-      controller.abort();
-      await expect(influxRequest("/cancel/never", { signal: controller.signal }, 2000)).rejects.toThrow(
-        "InfluxDB request cancelled",
-      );
+      let reached = false;
+      const onReached = () => (reached = true);
+      upstream.on("received /cancel/never", onReached);
+      try {
+        const controller = new AbortController();
+        controller.abort();
+        await expect(influxRequest("/cancel/never", { signal: controller.signal }, 2000)).rejects.toThrow(
+          "InfluxDB request cancelled",
+        );
+        // A request sent by the call above would reach the upstream before this
+        // probe does, so once the probe has arrived its absence is established
+        const probeArrived = waitForEvent(upstream, "received /cancel/probe", "the probe to reach the upstream");
+        const probeController = new AbortController();
+        const probe = influxRequest("/cancel/probe", { signal: probeController.signal }, 30000).catch((error) => error);
+        await probeArrived;
+        probeController.abort();
+        await probe;
+      } finally {
+        upstream.off("received /cancel/never", onReached);
+      }
+      expect(reached).toBe(false);
     });
 
     test("still reports a timeout when the caller's signal is not aborted", async () => {
