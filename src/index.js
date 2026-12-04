@@ -5,7 +5,7 @@ import { program } from "commander";
 
 // Import config
 import { validateEnvironment } from "./config/env.js";
-import { resolveHttpConfig } from "./config/http.js";
+import { resolveHttpConfig, SHUTDOWN_GRACE_MS } from "./config/http.js";
 
 // Import utilities
 import { configureLogger } from "./utils/loggerConfig.js";
@@ -36,12 +36,37 @@ process.on("unhandledRejection", (reason) => {
   console.error("Unhandled rejection:", reason);
 });
 
-// Exit promptly on termination signals (node does not do this by default when
-// running as PID 1, e.g. in Docker)
+// Exit on termination signals (node does not do this by default when running
+// as PID 1, e.g. in Docker). stdio exits at once. In HTTP mode requests in
+// flight get SHUTDOWN_GRACE_MS to finish first (see shutdownHttp), and a
+// second signal exits immediately.
+let httpServer;
+let shuttingDown = false;
+
+function shutdownHttp(signal) {
+  console.log(`Received ${signal}, shutting down; waiting up to ${SHUTDOWN_GRACE_MS / 1000}s for requests in flight`);
+  // close() stops accepting connections and calls back once every connection has ended
+  httpServer.close(() => process.exit(0));
+  // Keep-alive connections that go idle as their last response finishes would
+  // otherwise hold close() open until the grace period ends
+  const sweep = setInterval(() => httpServer.closeIdleConnections(), 100);
+  sweep.unref();
+  httpServer.closeIdleConnections();
+  setTimeout(() => {
+    console.log("Shutdown grace period over, closing remaining connections");
+    httpServer.closeAllConnections();
+    process.exit(0);
+  }, SHUTDOWN_GRACE_MS).unref();
+}
+
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
-    console.log(`Received ${signal}, shutting down`);
-    process.exit(0);
+    if (!httpServer || shuttingDown) {
+      console.log(`Received ${signal}, shutting down`);
+      process.exit(0);
+    }
+    shuttingDown = true;
+    shutdownHttp(signal);
   });
 }
 
@@ -72,7 +97,7 @@ if (options.http === undefined) {
   const { port, host, authToken, allowUnauthenticated, allowedHosts, allowedOrigins, maxConcurrent } = config;
   const app = createHttpApp({ createMcpServer, ...config });
 
-  const httpServer = createHttpServer(app).listen(port, host, () => {
+  httpServer = createHttpServer(app).listen(port, host, () => {
     const displayHost = host.includes(":") ? `[${host}]` : host;
     console.log(`MCP Streamable HTTP Server listening on http://${displayHost}:${port}/mcp`);
     console.log(
