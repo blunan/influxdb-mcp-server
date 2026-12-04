@@ -1,6 +1,8 @@
 import { jest } from "@jest/globals";
+import { EventEmitter } from "node:events";
 import http from "node:http";
 import { takeConsoleCalls } from "./support/console.js";
+import { waitForEvent } from "./support/events.js";
 
 jest.setTimeout(10000);
 
@@ -11,9 +13,24 @@ describe("influxRequest timeouts and limits", () => {
   let influxRequest;
   let influxJson;
   let server;
+  // "received <path>" when a /cancel/ request arrives and "closed <path>" when
+  // its connection goes away before a response was completed
+  const upstream = new EventEmitter();
 
   beforeAll(async () => {
     server = http.createServer((req, res) => {
+      if (req.url.startsWith("/cancel/")) {
+        res.on("close", () => {
+          if (!res.writableFinished) upstream.emit(`closed ${req.url}`);
+        });
+        if (req.url === "/cancel/body") {
+          res.writeHead(200, { "Content-Type": "text/csv" });
+          res.write(",result\r\n", () => upstream.emit(`received ${req.url}`)); // never finish the body
+        } else {
+          upstream.emit(`received ${req.url}`); // never respond
+        }
+        return;
+      }
       if (req.url === "/headers-hang") return; // never respond
       if (req.url === "/body-hang") {
         res.writeHead(200, { "Content-Type": "text/csv" });
@@ -161,6 +178,55 @@ describe("influxRequest timeouts and limits", () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  describe("caller cancellation", () => {
+    // Abort the request once the upstream has it, and check that the upstream
+    // sees the connection close
+    async function abortInFlight(path) {
+      const controller = new AbortController();
+      const received = waitForEvent(upstream, `received ${path}`, `${path} to reach the upstream`);
+      const closed = waitForEvent(upstream, `closed ${path}`, `the upstream request ${path} to close`);
+      const result = influxRequest(path, { signal: controller.signal }, 30000).catch((error) => error);
+      await received;
+      controller.abort();
+      await closed;
+      return result;
+    }
+
+    test("abandons the upstream request while waiting for response headers", async () => {
+      const error = await abortInFlight("/cancel/headers");
+      expect(error).toEqual(new Error("InfluxDB request cancelled"));
+    });
+
+    test("abandons the upstream request while the response body is pending", async () => {
+      const error = await abortInFlight("/cancel/body");
+      expect(error).toEqual(new Error("InfluxDB request cancelled"));
+    });
+
+    test("does not log a cancellation as an error", async () => {
+      await abortInFlight("/cancel/headers");
+      expect(takeConsoleCalls("error")).toEqual([]);
+    });
+
+    test("rejects without a request when the signal is already aborted", async () => {
+      const controller = new AbortController();
+      controller.abort();
+      await expect(influxRequest("/cancel/never", { signal: controller.signal }, 2000)).rejects.toThrow(
+        "InfluxDB request cancelled",
+      );
+    });
+
+    test("still reports a timeout when the caller's signal is not aborted", async () => {
+      const { signal } = new AbortController();
+      await expect(influxRequest("/headers-hang", { signal }, 200)).rejects.toThrow("timed out after 200ms");
+      expect(takeConsoleCalls("error")).toHaveLength(1);
+    });
+
+    test("keeps working with a signal that never fires", async () => {
+      const { signal } = new AbortController();
+      await expect(influxRequest("/json", { signal }, 2000)).resolves.toBe('{"ok":true}');
+    });
   });
 
   test.each(["@other.example/api/v2/orgs", "api/v2/orgs", ".other.example/", "", undefined])(

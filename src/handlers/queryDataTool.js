@@ -2,7 +2,7 @@ import { influxRequest, QUERY_TIMEOUT_MS } from "../utils/influxClient.js";
 import { DEFAULT_ORG } from "../config/env.js";
 
 // Tool: Query Data
-export async function queryData({ org: orgParam, query }) {
+export async function queryData({ org: orgParam, query }, extra) {
   const org = orgParam || DEFAULT_ORG;
 
   if (!org) {
@@ -18,6 +18,7 @@ export async function queryData({ org: orgParam, query }) {
       {
         method: "POST",
         body: JSON.stringify({ query, type: "flux" }),
+        signal: extra?.signal,
       },
       QUERY_TIMEOUT_MS,
     );

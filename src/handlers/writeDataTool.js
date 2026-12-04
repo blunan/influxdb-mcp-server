@@ -2,7 +2,7 @@ import { influxRequest, WRITE_TIMEOUT_MS } from "../utils/influxClient.js";
 import { DEFAULT_ORG, DEFAULT_BUCKET } from "../config/env.js";
 
 // Tool: Write Data
-export async function writeData({ org: orgParam, bucket: bucketParam, data, precision }) {
+export async function writeData({ org: orgParam, bucket: bucketParam, data, precision }, extra) {
   const org = orgParam || DEFAULT_ORG;
   const bucket = bucketParam || DEFAULT_BUCKET;
 
@@ -33,6 +33,7 @@ export async function writeData({ org: orgParam, bucket: bucketParam, data, prec
         method: "POST",
         headers: { "Content-Type": "text/plain; charset=utf-8" },
         body: data,
+        signal: extra?.signal,
       },
       WRITE_TIMEOUT_MS,
     );

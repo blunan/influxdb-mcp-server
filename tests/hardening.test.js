@@ -272,6 +272,15 @@ describe("Hardening: helpers and resource handlers", () => {
       expect(JSON.parse(result.contents[0].text)).toEqual({ query: "buckets()", organization: "my org", data: [] });
     });
 
+    test("passes the request's abort signal to InfluxDB", async () => {
+      mockInfluxRequest.mockResolvedValueOnce("");
+      const { signal } = new AbortController();
+
+      await executeQuery(new URL("influxdb://query/o/q"), { orgName: "o", fluxQuery: "buckets()" }, { signal });
+
+      expect(mockInfluxRequest.mock.calls[0][1].signal).toBe(signal);
+    });
+
     test("reports malformed query encoding as an error", async () => {
       const result = await executeQuery(new URL("influxdb://query/o/q"), { orgName: "o", fluxQuery: "50%" });
       expect(JSON.parse(result.contents[0].text).error).toContain("Invalid percent-encoding in fluxQuery");
@@ -295,6 +304,15 @@ describe("Hardening: helpers and resource handlers", () => {
         bucket: 'evil") |> drop() //${x}',
         measurements: ["cpu"],
       });
+    });
+
+    test("passes the request's abort signal to InfluxDB", async () => {
+      mockInfluxRequest.mockResolvedValueOnce("");
+      const { signal } = new AbortController();
+
+      await bucketMeasurements(new URL("influxdb://bucket/b/measurements"), { bucketName: "b" }, { signal });
+
+      expect(mockInfluxRequest.mock.calls[0][1].signal).toBe(signal);
     });
 
     test("collects measurements across multiple tables", async () => {

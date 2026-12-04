@@ -3,7 +3,7 @@ import { parseFluxCsv } from "../utils/csv.js";
 import { decodeUriParam } from "../utils/flux.js";
 
 // Resource: Query data as a resource
-export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }) {
+export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }, extra) {
   try {
     const orgName = decodeUriParam("orgName", rawOrgName);
     const decodedQuery = decodeUriParam("fluxQuery", fluxQuery);
@@ -14,6 +14,7 @@ export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }) {
       {
         method: "POST",
         body: JSON.stringify({ query: decodedQuery, type: "flux" }),
+        signal: extra?.signal,
       },
       QUERY_TIMEOUT_MS,
     );
