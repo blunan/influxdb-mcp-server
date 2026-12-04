@@ -108,6 +108,18 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     expect(buckets.map((bucket) => bucket.name)).toContain(INFLUXDB_BUCKET);
   });
 
+  // InfluxDB returns 20 buckets unless asked for more; deleteRunResources removes these in afterAll
+  test("should list more than 20 buckets - MCP client", async () => {
+    const names = [];
+    for (let i = 0; i < 21; i++) names.push(await createRunBucket(`paged-${i}`));
+
+    const { buckets, truncated } = await readResource("influxdb://buckets");
+
+    expect(buckets.length).toBeGreaterThan(20);
+    expect(truncated).toBeUndefined();
+    expect(buckets.map((bucket) => bucket.name)).toEqual(expect.arrayContaining(names));
+  });
+
   test("should list measurements in a bucket - direct API", async () => {
     const csv = await queryCsv(
       `import "influxdata/influxdb/schema"\n\nschema.measurements(bucket: ${fluxString(INFLUXDB_BUCKET)})`,
