@@ -1,5 +1,7 @@
+import { createServer } from "node:net";
 import { jest } from "@jest/globals";
-import { withMcpClient } from "./support/mcp.js";
+import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { REQUEST_OPTIONS, resourceJson, withMcpClient } from "./support/mcp.js";
 
 jest.setTimeout(15000);
 
@@ -94,5 +96,73 @@ describe("Capability controls", () => {
     const templates = await listTemplatesWithEnv({ INFLUXDB_ENABLE_QUERY_RESOURCE: "true" });
 
     expect(templates).toContain("influxdb://query/{orgName}/{fluxQuery}");
+  });
+});
+
+// Calling or reading a capability that is switched off must be refused by the
+// server itself. InfluxDB is pointed at a loopback port nothing listens on, so
+// a regression that registers the tool or resource fails with an InfluxDB
+// connection error instead of the "not found" asserted here, and a control
+// proves that error looks different.
+describe("Disabled capabilities are refused at runtime", () => {
+  let unreachableUrl;
+
+  beforeAll(async () => {
+    // A free port, released again; nothing listens on it afterwards
+    const probe = createServer();
+    await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const { port } = probe.address();
+    await new Promise((resolve) => probe.close(resolve));
+    unreachableUrl = `http://127.0.0.1:${port}`;
+  });
+
+  const serverEnv = (extra) => ({ INFLUXDB_URL: unreachableUrl, INFLUXDB_ORG: "test-org", ...extra });
+
+  // The SDK answers a call to an unregistered tool with an isError result, not a JSON-RPC error
+  test.each([
+    ["write-data", { org: "test-org", bucket: "b", data: "m v=1" }],
+    ["create-bucket", { name: "b", orgID: "0123456789abcdef" }],
+    ["create-org", { name: "acme" }],
+  ])("INFLUXDB_READ_ONLY=true refuses a call to %s", async (name, args) => {
+    const result = await withClient(serverEnv({ INFLUXDB_READ_ONLY: "true" }), (client) =>
+      client.callTool({ name, arguments: args }, undefined, REQUEST_OPTIONS),
+    );
+
+    expect(result).toEqual({
+      content: [{ type: "text", text: `MCP error -32602: Tool ${name} not found` }],
+      isError: true,
+    });
+  });
+
+  test("control: read-only mode still runs query-data, which then fails on the unreachable InfluxDB", async () => {
+    const result = await withClient(serverEnv({ INFLUXDB_READ_ONLY: "true" }), (client) =>
+      client.callTool({ name: "query-data", arguments: { query: "buckets()" } }, undefined, REQUEST_OPTIONS),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/^Error executing query: /);
+    expect(result.content[0].text).not.toContain("not found");
+  });
+
+  // Unlike a tool, an unregistered resource is a JSON-RPC error, which the client throws
+  test("the query resource is refused by default", async () => {
+    const uri = "influxdb://query/test-org/buckets()";
+
+    await withClient(serverEnv({}), async (client) => {
+      await expect(client.readResource({ uri }, REQUEST_OPTIONS)).rejects.toMatchObject({
+        code: ErrorCode.InvalidParams,
+        message: `MCP error -32602: MCP error -32602: Resource ${uri} not found`,
+      });
+    });
+  });
+
+  test("control: with the query resource enabled the read reaches InfluxDB and reports its failure", async () => {
+    const uri = "influxdb://query/test-org/buckets()";
+
+    const result = await withClient(serverEnv({ INFLUXDB_ENABLE_QUERY_RESOURCE: "true" }), (client) =>
+      client.readResource({ uri }, REQUEST_OPTIONS),
+    );
+
+    expect(() => resourceJson(result)).toThrow(/^Resource returned an error: Error executing query: /);
   });
 });
