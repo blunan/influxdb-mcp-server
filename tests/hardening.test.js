@@ -221,6 +221,15 @@ describe("Hardening: helpers and resource handlers", () => {
       expect(extractFluxColumn(text, "_value")).toEqual(["cpu", "mem"]);
     });
 
+    test("a repeated header picks the last column, as parseFluxCsv records do", () => {
+      const text = ",_value,x,_value\n,first,x1,last\n,a,x2,b\n";
+
+      expect(extractFluxColumn(text, "_value")).toEqual(["last", "b"]);
+      expect(extractFluxColumn(text, "_value")).toEqual(
+        parseFluxCsv(text).flatMap((table) => table.records.map((record) => record._value)),
+      );
+    });
+
     test("tolerates ragged rows and quoted values", () => {
       expect(extractFluxColumn(',result,_value\n,x\n,y,"a,b"\n', "_value")).toEqual(["a,b"]);
     });
