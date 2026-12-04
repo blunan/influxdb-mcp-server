@@ -5,6 +5,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SHUTDOWN_GRACE_MS } from "../src/config/http.js";
 import { waitForEvent } from "./support/events.js";
 
 jest.setTimeout(20000);
@@ -79,6 +80,7 @@ describe("graceful shutdown in HTTP mode", () => {
     const onData = (chunk) => {
       output += chunk;
       if (output.includes("listening on")) childEvents.emit("listening");
+      if (output.includes("Shutdown grace period over")) childEvents.emit("grace-over");
       if (output.includes("shutting down")) childEvents.emit("shutting-down");
     };
     child.stdout.on("data", onData);
@@ -143,7 +145,9 @@ describe("graceful shutdown in HTTP mode", () => {
     await received;
 
     const shuttingDown = waitForEvent(childEvents, "shutting-down", "the shutdown message");
-    const exited = waitForEvent(child, "exit", "the server to exit after the request finished");
+    // 10 s: without the sweep the idle keep-alive connection would hold the server for ~6 s,
+    // and this wait must not time out before the bound below can fail
+    const exited = waitForEvent(child, "exit", "the server to exit after the request finished", 10_000);
     child.kill("SIGTERM");
     await shuttingDown;
 
@@ -179,4 +183,29 @@ describe("graceful shutdown in HTTP mode", () => {
     // The client sees its connection dropped, not a response
     expect(await response).toMatch(/aborted|socket hang up|ECONNRESET/);
   });
+
+  test("closes requests still in flight once the grace period is over, then exits 0", async () => {
+    delayMs = 60_000;
+    const received = waitForEvent(influx, "received", "the query to reach InfluxDB");
+    const response = startQuery().then(
+      () => "completed",
+      (error) => error.message,
+    );
+    await received;
+
+    const graceOver = waitForEvent(childEvents, "grace-over", "the grace period to end", 12_000);
+    const exited = waitForEvent(child, "exit", "the server to exit after the grace period", 12_000);
+    const signalledAt = Date.now();
+    child.kill("SIGTERM");
+    await graceOver;
+    await exited;
+    const elapsed = Date.now() - signalledAt;
+
+    expect(output).toContain("Shutdown grace period over");
+    expect(child.exitCode).toBe(0);
+    expect(elapsed).toBeGreaterThanOrEqual(SHUTDOWN_GRACE_MS - 200);
+    expect(elapsed).toBeLessThan(SHUTDOWN_GRACE_MS + 3000);
+    // The client sees its connection cut, not a response
+    expect(await response).toMatch(/aborted|socket hang up|ECONNRESET/);
+  }, 30_000);
 });
