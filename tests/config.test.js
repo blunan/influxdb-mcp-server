@@ -32,6 +32,16 @@ function runServer(args, env, until) {
 
 const randomPort = () => 39000 + Math.floor(Math.random() * 1000);
 
+// Start the HTTP server, stop it with SIGTERM once it listens, and require a
+// clean exit. Warnings must leave the server running: without these checks a
+// server that crashed right after printing a warning would pass. Returns stderr.
+async function runUntilListening(env) {
+  const { code, stderr } = await runServer(["--http", String(randomPort())], env, "listening on");
+  expect(stderr).toContain("listening on");
+  expect(code).toBe(0);
+  return stderr;
+}
+
 describe("parseInfluxUrl", () => {
   test("normalizes the default and trailing slashes", () => {
     expect(parseInfluxUrl("http://localhost:8086")).toBe("http://localhost:8086");
@@ -294,15 +304,12 @@ describe("CLI configuration checks", () => {
     const authTokenFile = path.join(dir, "auth-token");
     writeFileSync(influxTokenFile, "influx-token\n");
     writeFileSync(authTokenFile, `${STRONG_TOKEN}\n`);
-    const port = randomPort();
 
-    const { code, stderr } = await runServer(
-      ["--http", String(port)],
-      { INFLUXDB_TOKEN_FILE: influxTokenFile, MCP_AUTH_TOKEN_FILE: authTokenFile },
-      "listening on",
-    );
+    const stderr = await runUntilListening({
+      INFLUXDB_TOKEN_FILE: influxTokenFile,
+      MCP_AUTH_TOKEN_FILE: authTokenFile,
+    });
     expect(stderr).toContain("Authentication: bearer token required");
-    expect(code).toBe(0);
   });
 
   test.each([
@@ -377,56 +384,36 @@ describe("CLI configuration checks", () => {
   });
 
   test("warns when the token would travel over plain http to a remote host", async () => {
-    const port = randomPort();
-    const { stderr } = await runServer(
-      ["--http", String(port)],
-      { INFLUXDB_TOKEN: "t", INFLUXDB_URL: "http://influx.example.com:8086" },
-      "listening on",
-    );
+    const stderr = await runUntilListening({ INFLUXDB_TOKEN: "t", INFLUXDB_URL: "http://influx.example.com:8086" });
     expect(stderr).toContain("the InfluxDB token is sent unencrypted");
   });
 
   test("warns when browser origins are allowed without MCP_AUTH_TOKEN", async () => {
-    const port = randomPort();
-    const { code, stderr } = await runServer(
-      ["--http", String(port)],
-      { INFLUXDB_TOKEN: "t", MCP_ALLOWED_ORIGINS: "https://app.example.com" },
-      "listening on",
-    );
+    const stderr = await runUntilListening({ INFLUXDB_TOKEN: "t", MCP_ALLOWED_ORIGINS: "https://app.example.com" });
     expect(stderr).toContain("[WARN] MCP_ALLOWED_ORIGINS is set without MCP_AUTH_TOKEN");
-    expect(stderr).toContain("listening on");
-    expect(code).toBe(0);
   });
 
   test("does not warn about browser origins when MCP_AUTH_TOKEN is set", async () => {
-    const port = randomPort();
-    const { code, stderr } = await runServer(
-      ["--http", String(port)],
-      { INFLUXDB_TOKEN: "t", MCP_AUTH_TOKEN: STRONG_TOKEN, MCP_ALLOWED_ORIGINS: "https://app.example.com" },
-      "listening on",
-    );
+    const stderr = await runUntilListening({
+      INFLUXDB_TOKEN: "t",
+      MCP_AUTH_TOKEN: STRONG_TOKEN,
+      MCP_ALLOWED_ORIGINS: "https://app.example.com",
+    });
     expect(stderr).toContain("Allowed browser origins: https://app.example.com");
     expect(stderr).not.toContain("MCP_ALLOWED_ORIGINS is set without");
-    expect(code).toBe(0);
   });
 
   test("warns when read-only mode is combined with the query resource", async () => {
-    const port = randomPort();
-    const { stderr } = await runServer(
-      ["--http", String(port)],
-      { INFLUXDB_TOKEN: "t", INFLUXDB_READ_ONLY: "true", INFLUXDB_ENABLE_QUERY_RESOURCE: "true" },
-      "listening on",
-    );
+    const stderr = await runUntilListening({
+      INFLUXDB_TOKEN: "t",
+      INFLUXDB_READ_ONLY: "true",
+      INFLUXDB_ENABLE_QUERY_RESOURCE: "true",
+    });
     expect(stderr).toContain("[WARN] INFLUXDB_READ_ONLY is set together with INFLUXDB_ENABLE_QUERY_RESOURCE");
   });
 
   test("does not warn about the query resource in read-only mode alone", async () => {
-    const port = randomPort();
-    const { stderr } = await runServer(
-      ["--http", String(port)],
-      { INFLUXDB_TOKEN: "t", INFLUXDB_READ_ONLY: "true" },
-      "listening on",
-    );
+    const stderr = await runUntilListening({ INFLUXDB_TOKEN: "t", INFLUXDB_READ_ONLY: "true" });
     expect(stderr).not.toContain("INFLUXDB_ENABLE_QUERY_RESOURCE");
   });
 });
