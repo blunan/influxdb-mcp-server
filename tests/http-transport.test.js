@@ -4,6 +4,10 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { EventEmitter } from "node:events";
+import net from "node:net";
+import { takeConsoleCalls } from "./support/console.js";
+import { waitForEvent } from "./support/events.js";
 
 jest.setTimeout(20000);
 
@@ -23,14 +27,14 @@ const INITIALIZE = {
 };
 
 // Raw HTTP request so tests can control the Host header (fetch does not allow it)
-function request(port, { method = "POST", body, headers = {} } = {}) {
+function request(port, { method = "POST", path = "/mcp", body, headers = {} } = {}) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
     const req = http.request(
       {
         host: "127.0.0.1",
         port,
-        path: "/mcp",
+        path,
         method,
         headers: {
           Host: `localhost:${port}`,
@@ -61,9 +65,15 @@ function parseRpc(text) {
 
 describe("HTTP transport hardening", () => {
   let createHttpApp;
+  let createHttpServer;
   let createMcpServer;
   let resolveHttpConfig;
+  let HTTP_SERVER_OPTIONS;
   const servers = [];
+  // A fake InfluxDB that holds every query open. It emits "received" for each
+  // query and "closed" when the server drops the connection before answering.
+  const influx = new EventEmitter();
+  let influxServer;
 
   async function listen(config) {
     const app = createHttpApp({ createMcpServer, bodyLimit: "4mb", allowedHosts: null, ...config });
@@ -75,13 +85,33 @@ describe("HTTP transport hardening", () => {
   }
 
   beforeAll(async () => {
-    ({ createHttpApp } = await import("../src/http/app.js"));
+    influxServer = http.createServer((req, res) => {
+      res.on("close", () => {
+        if (!res.writableFinished) influx.emit("closed");
+      });
+      influx.emit("received");
+    });
+    await new Promise((resolve) => influxServer.listen(0, "127.0.0.1", resolve));
+    jest.unstable_mockModule("../src/config/env.js", () => ({
+      INFLUXDB_URL: `http://127.0.0.1:${influxServer.address().port}`,
+      INFLUXDB_TOKEN: "test-token",
+      DEFAULT_ORG: undefined,
+      DEFAULT_BUCKET: undefined,
+      MAX_RESPONSE_BYTES: 10 * 1024 * 1024,
+      READ_ONLY: false,
+      ENABLE_QUERY_RESOURCE: false,
+      validateEnvironment: () => {},
+    }));
+
+    ({ createHttpApp, createHttpServer } = await import("../src/http/app.js"));
     ({ createMcpServer } = await import("../src/server.js"));
-    ({ resolveHttpConfig } = await import("../src/config/http.js"));
+    ({ resolveHttpConfig, HTTP_SERVER_OPTIONS } = await import("../src/config/http.js"));
   });
 
   afterAll(async () => {
     await Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
+    influxServer.closeAllConnections();
+    await new Promise((resolve) => influxServer.close(resolve));
   });
 
   describe("DNS rebinding protection", () => {
@@ -116,6 +146,20 @@ describe("HTTP transport hardening", () => {
       const altPort = await listen({ allowedHosts });
       const res = await request(altPort, { body: INITIALIZE, headers: { Host: `127.0.0.2:${altPort}` } });
       expect(res.status).toBe(200);
+    });
+
+    test("accepts a Host header for a non-canonical IPv6 entry", async () => {
+      const { allowedHosts } = resolveHttpConfig(
+        { http: true },
+        { MCP_ALLOWED_HOSTS: "[2001:0db8::1]:3000, MCP.example.com" },
+      );
+      const hostsPort = await listen({ allowedHosts });
+      for (const host of ["[2001:db8::1]", "MCP.example.com"]) {
+        const res = await request(hostsPort, { body: INITIALIZE, headers: { Host: `${host}:${hostsPort}` } });
+        expect(res.status).toBe(200);
+      }
+      const rejected = await request(hostsPort, { body: INITIALIZE, headers: { Host: `[2001:db8::2]:${hostsPort}` } });
+      expect(rejected.status).toBe(403);
     });
 
     test("accepts the IPv6 loopback Host", async () => {
@@ -200,8 +244,149 @@ describe("HTTP transport hardening", () => {
     });
   });
 
+  describe("CORS", () => {
+    const ORIGIN = "https://app.example.com";
+    const TOKEN = "s3cret-token";
+    let port;
+
+    beforeAll(async () => {
+      port = await listen({
+        allowedOrigins: [ORIGIN],
+        authToken: TOKEN,
+        allowedHosts: ["localhost", "127.0.0.1", "[::1]"],
+      });
+    });
+
+    const preflight = (requestMethod, headers = {}) =>
+      request(port, {
+        method: "OPTIONS",
+        headers: {
+          Origin: ORIGIN,
+          "Access-Control-Request-Method": requestMethod,
+          "Access-Control-Request-Headers": "authorization, mcp-protocol-version",
+          ...headers,
+        },
+      });
+
+    const expectCorsHeaders = (res) => {
+      expect(res.headers["access-control-allow-origin"]).toBe(ORIGIN);
+      expect(res.headers.vary).toMatch(/(^|,\s*)Origin(,|$)/);
+      expect(res.headers["access-control-expose-headers"]).toBe("WWW-Authenticate, Mcp-Session-Id");
+      expect(res.headers).not.toHaveProperty("access-control-allow-credentials");
+    };
+
+    test("answers a preflight from a listed origin before authentication", async () => {
+      const res = await preflight("POST");
+      expect(res.status).toBe(204);
+      expect(res.text).toBe("");
+      expectCorsHeaders(res);
+      expect(res.headers["access-control-allow-methods"]).toBe("GET, POST, DELETE");
+      expect(res.headers["access-control-allow-headers"]).toBe(
+        "Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID",
+      );
+      expect(res.headers["access-control-max-age"]).toBe("600");
+    });
+
+    test("never answers with a wildcard origin", async () => {
+      for (const res of [await preflight("POST"), await request(port, { method: "GET", headers: { Origin: ORIGIN } })]) {
+        expect(res.headers["access-control-allow-origin"]).not.toBe("*");
+      }
+    });
+
+    test("matches the Origin case-insensitively and answers with the configured spelling", async () => {
+      const res = await preflight("POST", { Origin: "https://APP.example.com" });
+      expect(res.status).toBe(204);
+      expect(res.headers["access-control-allow-origin"]).toBe(ORIGIN);
+    });
+
+    test("rejects a preflight from an unlisted origin", async () => {
+      const res = await preflight("POST", { Origin: "https://evil.example" });
+      expect(res.status).toBe(403);
+      expect(res.headers).not.toHaveProperty("access-control-allow-origin");
+      expect(res.headers).not.toHaveProperty("access-control-allow-methods");
+    });
+
+    test("rejects a preflight with an unlisted Host", async () => {
+      const res = await preflight("POST", { Host: `attacker.example:${port}` });
+      expect(res.status).toBe(403);
+      expect(res.headers).not.toHaveProperty("access-control-allow-origin");
+    });
+
+    test("lets the SDK client's GET through the preflight and answers it with 405", async () => {
+      const pre = await preflight("GET");
+      expect(pre.status).toBe(204);
+      expect(pre.headers["access-control-allow-methods"]).toContain("GET");
+
+      const res = await request(port, {
+        method: "GET",
+        headers: { Origin: ORIGIN, Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(405);
+      expectCorsHeaders(res);
+    });
+
+    test("allows DELETE in the preflight", async () => {
+      const res = await preflight("DELETE");
+      expect(res.status).toBe(204);
+      expect(res.headers["access-control-allow-methods"]).toContain("DELETE");
+    });
+
+    test("adds CORS headers to a POST from a listed origin", async () => {
+      const res = await request(port, {
+        body: INITIALIZE,
+        headers: { Origin: ORIGIN, Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(200);
+      expectCorsHeaders(res);
+    });
+
+    test("adds CORS headers to a 401 so the browser can read it", async () => {
+      const res = await request(port, { body: INITIALIZE, headers: { Origin: ORIGIN } });
+      expect(res.status).toBe(401);
+      expect(res.headers["www-authenticate"]).toContain("Bearer");
+      expectCorsHeaders(res);
+    });
+
+    test("adds CORS headers to errors from the body parser", async () => {
+      const res = await request(port, {
+        body: "{not json",
+        headers: { Origin: ORIGIN, Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(400);
+      expectCorsHeaders(res);
+    });
+
+    test("sends no CORS headers without an Origin", async () => {
+      for (const res of [
+        await request(port, { body: INITIALIZE, headers: { Authorization: `Bearer ${TOKEN}` } }),
+        await request(port, { body: INITIALIZE }),
+        await request(port, { method: "GET" }),
+      ]) {
+        expect(Object.keys(res.headers).filter((name) => name.startsWith("access-control-"))).toEqual([]);
+      }
+    });
+
+    test("requires authentication for an OPTIONS request that is no preflight", async () => {
+      const res = await request(port, { method: "OPTIONS" });
+      expect(res.status).toBe(401);
+    });
+
+    test("answers preflights for /mcp only", async () => {
+      const res = await request(port, {
+        method: "OPTIONS",
+        path: "/elsewhere",
+        headers: { Origin: ORIGIN, Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(404);
+    });
+  });
+
   describe("concurrency limit", () => {
-    test("answers 503 with Retry-After once the limit is reached", async () => {
+    let port;
+    let held;
+
+    // A server with maxConcurrent 1 whose only slot is held by a request that never finishes
+    beforeAll(async () => {
       let entered;
       const handlerEntered = new Promise((resolve) => (entered = resolve));
       // A server whose connect() never settles holds its request slot open
@@ -222,10 +407,10 @@ describe("HTTP transport hardening", () => {
         const s = app.listen(0, "127.0.0.1", () => resolve(s));
       });
       servers.push(server);
-      const port = server.address().port;
+      port = server.address().port;
 
       const payload = JSON.stringify(INITIALIZE);
-      const held = http.request({
+      held = http.request({
         host: "127.0.0.1",
         port,
         path: "/mcp",
@@ -240,12 +425,143 @@ describe("HTTP transport hardening", () => {
       held.on("error", () => {});
       held.end(payload);
       await handlerEntered;
+    });
 
+    afterAll(() => {
+      held.destroy();
+    });
+
+    test("answers 503 with Retry-After once the limit is reached", async () => {
       const res = await request(port, { body: INITIALIZE });
       expect(res.status).toBe(503);
       expect(res.headers["retry-after"]).toBe("1");
+    });
+
+    test("answers unknown paths with a JSON-RPC 404 without taking a slot", async () => {
+      for (const method of ["GET", "POST"]) {
+        // The malformed body shows that it is not parsed either
+        const res = await request(port, { method, path: "/elsewhere", body: method === "POST" ? "{not json" : undefined });
+        expect(res.status).toBe(404);
+        expect(res.headers["content-type"]).toMatch(/^application\/json/);
+        expect(JSON.parse(res.text)).toEqual({ jsonrpc: "2.0", error: { code: -32000, message: "Not found" }, id: null });
+      }
+    });
+
+    test("answers other methods on /mcp with a JSON-RPC 404 without taking a slot", async () => {
+      const res = await request(port, { method: "PUT", body: INITIALIZE });
+      expect(res.status).toBe(404);
+      expect(JSON.parse(res.text).error.message).toBe("Not found");
+    });
+
+    test.each(["GET", "DELETE"])("answers %s /mcp with 405 without taking a slot", async (method) => {
+      const res = await request(port, { method });
+      expect(res.status).toBe(405);
+      expect(res.headers.allow).toBe("POST");
+    });
+  });
+
+  describe("client disconnect", () => {
+    // The wait for the upstream to see the connection close is the regression
+    // check (without forwarding the abort signal the query runs on until its
+    // timeout). The slot assertion alone would also pass without it, because
+    // the slot is released when the client's connection closes.
+    test("closes the InfluxDB query when the client disconnects, and the next request is served", async () => {
+      const port = await listen({ maxConcurrent: 1 });
+      const payload = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "query-data", arguments: { org: "o", query: 'from(bucket: "b")' } },
+      });
+
+      const received = waitForEvent(influx, "received", "the query to reach InfluxDB");
+      const closed = waitForEvent(influx, "closed", "the InfluxDB query to be abandoned");
+      const held = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/mcp",
+        method: "POST",
+        headers: {
+          Host: `localhost:${port}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "Content-Length": Buffer.byteLength(payload),
+        },
+      });
+      held.on("error", () => {});
+      held.end(payload);
+      await received;
 
       held.destroy();
+      await closed;
+
+      const res = await request(port, { body: { jsonrpc: "2.0", id: 3, method: "tools/list", params: {} } });
+      expect(res.status).toBe(200);
+      expect(parseRpc(res.text).result.tools.map((tool) => tool.name)).toContain("query-data");
+    });
+  });
+
+  describe("slow requests", () => {
+    let port;
+
+    beforeAll(async () => {
+      const app = createHttpApp({ createMcpServer, bodyLimit: "4mb", allowedHosts: null });
+      // The production timeouts, shortened so the test finishes quickly. Node
+      // checks them every connectionsCheckingInterval, so that is short too.
+      const slowRequestOptions = {
+        ...HTTP_SERVER_OPTIONS,
+        headersTimeout: 300,
+        requestTimeout: 600,
+        connectionsCheckingInterval: 50,
+      };
+      const server = await new Promise((resolve) => {
+        const s = createHttpServer(app, slowRequestOptions).listen(0, "127.0.0.1", () => resolve(s));
+      });
+      servers.push(server);
+      port = server.address().port;
+    });
+
+    test("createHttpServer applies the production timeouts by default", () => {
+      const server = createHttpServer(createHttpApp({ createMcpServer, bodyLimit: "4mb", allowedHosts: null }));
+      try {
+        expect(server.headersTimeout).toBe(10000);
+        expect(server.requestTimeout).toBe(30000);
+        expect(server.connectionsCheckingInterval).toBe(2000);
+      } finally {
+        server.close();
+      }
+    });
+
+    // Send `partial`, then nothing more; resolve with what the server answers before it closes
+    function stallAfter(partial) {
+      return new Promise((resolve, reject) => {
+        const socket = net.connect(port, "127.0.0.1", () => socket.write(partial));
+        let received = "";
+        const guard = setTimeout(() => {
+          socket.destroy();
+          reject(new Error("The server neither answered nor closed the stalled connection within 5s"));
+        }, 5000);
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk) => (received += chunk));
+        socket.on("error", () => {});
+        socket.on("close", () => {
+          clearTimeout(guard);
+          resolve(received);
+        });
+      });
+    }
+
+    test("answers 408 when the request body is dripped too slowly", async () => {
+      const answer = await stallAfter(
+        `POST /mcp HTTP/1.1\r\nHost: localhost:${port}\r\nContent-Type: application/json\r\n` +
+          "Content-Length: 1000\r\n\r\n{",
+      );
+      expect(answer).toMatch(/^HTTP\/1\.1 408 /);
+    });
+
+    test("answers 408 when the request headers never complete", async () => {
+      const answer = await stallAfter(`POST /mcp HTTP/1.1\r\nHost: localhost:${port}\r\n`);
+      expect(answer).toMatch(/^HTTP\/1\.1 408 /);
     });
   });
 
@@ -304,6 +620,17 @@ describe("HTTP transport hardening", () => {
       const res = await request(port, { body: { ...INITIALIZE, padding: "x".repeat(2048) } });
       expect(res.status).toBe(413);
       expect(JSON.parse(res.text).error.code).toBe(-32600);
+    });
+
+    test("logs errors that quote client headers as one sanitized line", async () => {
+      const res = await request(port, {
+        body: INITIALIZE,
+        headers: { "Content-Type": "application/json; charset=bogus\tfake [ERROR] line" },
+      });
+      expect(res.status).toBe(415);
+      const lines = takeConsoleCalls("error");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^Unhandled HTTP error \(charset\.unsupported\): unsupported charset "BOGUS\?FAKE \[ERROR\] LINE"$/);
     });
 
     test("returns a JSON-RPC parse error for malformed JSON", async () => {
@@ -390,6 +717,49 @@ describe("HTTP transport hardening", () => {
       expect(code).toBe(1);
       expect(stderr).toContain("Refusing to listen on non-loopback host");
     });
+
+    test("the CLI answers 408 to a request whose headers never complete", async () => {
+      const port = 39000 + Math.floor(Math.random() * 1000);
+      const child = spawn(process.execPath, [SERVER_PATH, "--http", String(port)], {
+        env: { PATH: process.env.PATH, INFLUXDB_TOKEN: "test-token" },
+      });
+      const exited = new Promise((resolve) => child.on("exit", resolve));
+      try {
+        await new Promise((resolve, reject) => {
+          const guard = setTimeout(() => reject(new Error("The CLI did not start within 5s")), 5000);
+          let stderr = "";
+          child.stderr.on("data", (chunk) => {
+            stderr += chunk;
+            if (stderr.includes("listening on")) {
+              clearTimeout(guard);
+              resolve();
+            }
+          });
+          exited.then(() => reject(new Error("The CLI exited before it was listening")));
+        });
+        // The production headersTimeout is 10 s, enforced within the 2 s check interval
+        const answer = await new Promise((resolve, reject) => {
+          const socket = net.connect(port, "127.0.0.1", () => socket.write(`POST /mcp HTTP/1.1\r\nHost: localhost:${port}\r\n`));
+          let received = "";
+          const guard = setTimeout(() => {
+            socket.destroy();
+            reject(new Error("The CLI neither answered nor closed a stalled connection within 15s"));
+          }, 15000);
+          socket.setEncoding("utf8");
+          socket.on("data", (chunk) => (received += chunk));
+          socket.on("error", () => {});
+          socket.on("close", () => {
+            clearTimeout(guard);
+            resolve(received);
+          });
+        });
+        expect(answer).toMatch(/^HTTP\/1\.1 408 /);
+      } finally {
+        child.kill("SIGTERM");
+        await exited;
+      }
+      // Startup (5 s) plus the stalled connection (15 s) can reach the file's 20 s default
+    }, 30000);
 
     test("listens on loopback by default and exits cleanly on SIGTERM", async () => {
       const port = 39000 + Math.floor(Math.random() * 1000);

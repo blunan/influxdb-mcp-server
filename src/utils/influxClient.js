@@ -1,5 +1,5 @@
 import { INFLUXDB_TOKEN, INFLUXDB_URL, MAX_RESPONSE_BYTES } from "../config/env.js";
-import { logMcpDebug } from "./loggerConfig.js";
+import { logMcpDebug, sanitizeForLog } from "./loggerConfig.js";
 
 export const DEFAULT_TIMEOUT_MS = 10000;
 export const WRITE_TIMEOUT_MS = 30000;
@@ -47,10 +47,12 @@ function describeFetchError(error) {
   return new Error(`Could not reach InfluxDB${code ? ` (${code})` : ""}`);
 }
 
-// Helper for InfluxDB API requests, using the built-in fetch. The timeout covers the whole exchange,
-// including reading the response body via text() or json(), not just the
-// arrival of response headers. Response bodies are capped at
-// MAX_RESPONSE_BYTES.
+// Helper for InfluxDB API requests, using the built-in fetch. Resolves to the
+// response body as text ("" when there is none, as for a 204). The timeout
+// covers the whole exchange, including reading the body, not just the arrival
+// of response headers. Response bodies are capped at MAX_RESPONSE_BYTES.
+// Aborting options.signal (the MCP request's signal, which fires when the
+// client disconnects or cancels) abandons the request at InfluxDB too.
 export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
   if (typeof endpoint !== "string" || !endpoint.startsWith("/")) {
     throw new Error("InfluxDB API endpoint must start with '/'");
@@ -63,58 +65,68 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
     timedOut = true;
     controller.abort();
   }, timeoutMs);
-  const clear = () => clearTimeout(timeoutId);
+
+  // Combine instead of replacing, so the caller's signal is never lost
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
 
   const timeoutError = () => new Error(`InfluxDB API request timed out after ${timeoutMs}ms`);
+  const cancelled = () => !timedOut && options.signal?.aborted === true;
+  // The error for an abort we caused or were asked for; undefined for other failures
+  const abortError = () => {
+    if (timedOut) return timeoutError();
+    if (cancelled()) return new Error("InfluxDB request cancelled");
+    return undefined;
+  };
 
-  // Keep the timeout running until the body has been consumed, and drop the
+  // Failures while reading the body abort the request, which drops the
   // connection when the body is abandoned (e.g. because it is too large)
   const readBody = async (read) => {
     try {
       return await read();
     } catch (error) {
       controller.abort();
-      throw timedOut ? timeoutError() : error;
-    } finally {
-      clear();
+      throw abortError() ?? error;
     }
   };
 
-  logMcpDebug(`Making ${method} request to: ${url}`);
+  logMcpDebug(`Making ${method} request to: ${sanitizeForLog(url, 300)}`);
 
-  let response;
   try {
-    response = await fetch(url, {
-      ...options,
-      headers: {
-        Authorization: `Token ${INFLUXDB_TOKEN}`,
-        "Content-Type": "application/json",
-        ...options.headers,
-      },
-      // Never forward the token to wherever a redirect points
-      redirect: "error",
-      signal: controller.signal,
-    });
-  } catch (error) {
-    clear();
-    console.error(`Error in influxRequest ${method} ${url.split("?")[0]}:`, error.message);
-    throw timedOut ? timeoutError() : describeFetchError(error);
+    let response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers: {
+          Authorization: `Token ${INFLUXDB_TOKEN}`,
+          "Content-Type": "application/json",
+          ...options.headers,
+        },
+        // Never forward the token to wherever a redirect points
+        redirect: "error",
+        signal,
+      });
+    } catch (error) {
+      // A client that went away is not an error worth logging
+      if (!cancelled()) {
+        console.error(`Error in influxRequest ${method} ${sanitizeForLog(url.split("?")[0], 300)}:`, sanitizeForLog(error.message, 500));
+      }
+      throw abortError() ?? describeFetchError(error);
+    }
+
+    logMcpDebug(`Response status: ${response.status}`);
+
+    if (!response.ok) {
+      const errorText = await readBody(() => readLimitedText(response, MAX_ERROR_BODY_BYTES, { truncate: true }));
+      throw new Error(`InfluxDB API Error (${response.status}): ${errorText}`);
+    }
+    if (response.status === 204 || !response.body) return "";
+    return await readBody(() => readLimitedText(response, MAX_RESPONSE_BYTES));
+  } finally {
+    clearTimeout(timeoutId);
   }
+}
 
-  logMcpDebug(`Response status: ${response.status}`);
-
-  if (!response.ok) {
-    const errorText = await readBody(() => readLimitedText(response, MAX_ERROR_BODY_BYTES, { truncate: true }));
-    throw new Error(`InfluxDB API Error (${response.status}): ${errorText}`);
-  }
-
-  if (response.status === 204 || !response.body) {
-    clear();
-  } else {
-    const text = () => readBody(() => readLimitedText(response, MAX_RESPONSE_BYTES));
-    response.text = text;
-    response.json = async () => JSON.parse(await text());
-  }
-
-  return response;
+// influxRequest for endpoints that answer with JSON
+export async function influxJson(endpoint, options, timeoutMs) {
+  return JSON.parse(await influxRequest(endpoint, options, timeoutMs));
 }

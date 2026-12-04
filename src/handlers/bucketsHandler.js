@@ -1,11 +1,10 @@
-import { influxRequest } from "../utils/influxClient.js";
-import { logMcpDebug } from "../utils/loggerConfig.js";
+import { influxJson } from "../utils/influxClient.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: List Buckets
-export async function listBuckets(uri) {
+export async function listBuckets(uri, extra) {
   try {
-    const response = await influxRequest("/api/v2/buckets", {}, 5000);
-    const data = await response.json();
+    const data = await influxJson("/api/v2/buckets", { signal: extra?.signal }, 5000);
     logMcpDebug(`Found ${data.buckets?.length || 0} buckets`);
 
     // Return an empty list when there are none, otherwise the API response
@@ -20,7 +19,9 @@ export async function listBuckets(uri) {
       }],
     };
   } catch (error) {
-    console.error("Error in list buckets resource:", error.message);
+    if (!extra?.signal?.aborted) {
+      console.error("Error in list buckets resource:", sanitizeForLog(error.message, 500));
+    }
 
     return {
       contents: [{

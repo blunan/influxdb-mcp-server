@@ -1,8 +1,9 @@
-import { influxRequest } from "../utils/influxClient.js";
+import { influxJson } from "../utils/influxClient.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Tool: Create Bucket
-export async function createBucket({ name, orgID, retentionPeriodSeconds }) {
-  console.log(`Creating bucket: ${name}, orgID: ${orgID}`);
+export async function createBucket({ name, orgID, retentionPeriodSeconds }, extra) {
+  logMcpDebug(`Creating bucket: ${sanitizeForLog(name, 255)}, orgID: ${sanitizeForLog(orgID)}`);
 
   try {
     const bucketData = {
@@ -15,12 +16,11 @@ export async function createBucket({ name, orgID, retentionPeriodSeconds }) {
         : undefined,
     };
 
-    const response = await influxRequest("/api/v2/buckets", {
+    const bucketResponse = await influxJson("/api/v2/buckets", {
       method: "POST",
       body: JSON.stringify(bucketData),
+      signal: extra?.signal,
     });
-
-    const bucketResponse = await response.json();
 
     return {
       content: [{
@@ -30,7 +30,9 @@ export async function createBucket({ name, orgID, retentionPeriodSeconds }) {
       }],
     };
   } catch (error) {
-    console.error(`Create-bucket tool error: ${error.message}`);
+    if (!extra?.signal?.aborted) {
+      console.error(`Create-bucket tool error: ${sanitizeForLog(error.message, 500)}`);
+    }
     return {
       content: [{
         type: "text",

@@ -1,9 +1,6 @@
 // Prompt: Common Flux Queries
-export async function fluxQueryExamplesPrompt() {
-  console.log(`=== FLUX-QUERY-EXAMPLES PROMPT CALLED ===`);
-
-  // Simple, direct approach - no dependencies
-  const promptResponse = {
+export function fluxQueryExamplesPrompt() {
+  return {
     messages: [{
       role: "user",
       content: {
@@ -59,7 +56,4 @@ Please adjust these queries to match your specific bucket names, measurements, a
       },
     }],
   };
-
-  console.log(`=== FLUX-QUERY-EXAMPLES PROMPT COMPLETED SUCCESSFULLY ===`);
-  return promptResponse;
 }

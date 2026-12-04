@@ -1,8 +1,9 @@
 import { influxRequest, WRITE_TIMEOUT_MS } from "../utils/influxClient.js";
 import { DEFAULT_ORG, DEFAULT_BUCKET } from "../config/env.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Tool: Write Data
-export async function writeData({ org: orgParam, bucket: bucketParam, data, precision }) {
+export async function writeData({ org: orgParam, bucket: bucketParam, data, precision }, extra) {
   const org = orgParam || DEFAULT_ORG;
   const bucket = bucketParam || DEFAULT_BUCKET;
 
@@ -19,7 +20,7 @@ export async function writeData({ org: orgParam, bucket: bucketParam, data, prec
     };
   }
 
-  console.log(`Writing to org: ${org}, bucket: ${bucket}, data length: ${data.length}`);
+  logMcpDebug(`Writing to org: ${sanitizeForLog(org, 255)}, bucket: ${sanitizeForLog(bucket, 255)}, data length: ${data.length}`);
 
   try {
     const params = new URLSearchParams({ org, bucket });
@@ -27,18 +28,16 @@ export async function writeData({ org: orgParam, bucket: bucketParam, data, prec
       params.set("precision", precision);
     }
 
-    const response = await influxRequest(
+    await influxRequest(
       `/api/v2/write?${params}`,
       {
         method: "POST",
         headers: { "Content-Type": "text/plain; charset=utf-8" },
         body: data,
+        signal: extra?.signal,
       },
       WRITE_TIMEOUT_MS,
     );
-    // InfluxDB OSS answers 204, but proxies or Cloud may include a body;
-    // consume it so the request timer is released
-    await response.text();
 
     return {
       content: [{
@@ -47,7 +46,12 @@ export async function writeData({ org: orgParam, bucket: bucketParam, data, prec
       }],
     };
   } catch (error) {
-    console.error(`Write-data tool error: ${error.message}`);
+    if (extra?.signal?.aborted) {
+      // Not an error, but the points may already have been written; visible with DEBUG=mcp:*
+      logMcpDebug(`Write-data cancelled by the client: ${sanitizeForLog(error.message, 500)}`);
+    } else {
+      console.error(`Write-data tool error: ${sanitizeForLog(error.message, 500)}`);
+    }
     return {
       content: [{
         type: "text",

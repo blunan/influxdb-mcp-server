@@ -2,9 +2,10 @@ import { influxRequest, QUERY_TIMEOUT_MS } from "../utils/influxClient.js";
 import { parseFluxCsv } from "../utils/csv.js";
 import { decodeUriParam, fluxString } from "../utils/flux.js";
 import { DEFAULT_ORG } from "../config/env.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: Get Measurements in a Bucket
-export async function bucketMeasurements(uri, { bucketName: rawBucketName }) {
+export async function bucketMeasurements(uri, { bucketName: rawBucketName }, extra) {
   if (!DEFAULT_ORG) {
     console.error("Error: INFLUXDB_ORG environment variable is not set");
     return {
@@ -19,7 +20,7 @@ export async function bucketMeasurements(uri, { bucketName: rawBucketName }) {
 
   try {
     const bucketName = decodeUriParam("bucketName", rawBucketName);
-    console.log(`Listing measurements in bucket '${bucketName}'`);
+    logMcpDebug(`Listing measurements in bucket '${sanitizeForLog(bucketName, 255)}'`);
 
     const queryBody = JSON.stringify({
       query: `import "influxdata/influxdb/schema"
@@ -28,16 +29,15 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
       type: "flux",
     });
 
-    const response = await influxRequest(
+    const responseText = await influxRequest(
       "/api/v2/query?org=" + encodeURIComponent(DEFAULT_ORG),
       {
         method: "POST",
         body: queryBody,
+        signal: extra?.signal,
       },
       QUERY_TIMEOUT_MS,
     );
-
-    const responseText = await response.text();
 
     // Collect the _value column from every table in the response
     const measurements = parseFluxCsv(responseText).flatMap((table) => {
@@ -48,7 +48,7 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
         .filter((m) => m !== "");
     });
 
-    console.log(`Found ${measurements.length} measurements`);
+    logMcpDebug(`Found ${measurements.length} measurements`);
 
     return {
       contents: [{
@@ -60,7 +60,9 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
       }],
     };
   } catch (error) {
-    console.error(`Error in bucket measurements resource: ${error.message}`);
+    if (!extra?.signal?.aborted) {
+      console.error(`Error in bucket measurements resource: ${sanitizeForLog(error.message, 500)}`);
+    }
 
     return {
       contents: [{
