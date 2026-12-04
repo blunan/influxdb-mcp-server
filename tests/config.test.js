@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseInfluxUrl } from "../src/config/env.js";
-import { resolveHttpConfig } from "../src/config/http.js";
+import { HTTP_SERVER_OPTIONS, resolveHttpConfig } from "../src/config/http.js";
 import { MAX_SECRET_FILE_BYTES, readSecret } from "../src/config/secrets.js";
 
 jest.setTimeout(20000);
@@ -61,6 +61,17 @@ describe("parseInfluxUrl", () => {
     }
     expect(error.message).toContain("must not contain credentials");
     expect(error.message).not.toContain("hunter2");
+  });
+});
+
+describe("HTTP server timeouts", () => {
+  // Node enforces both timeouts only every connectionsCheckingInterval (30 s by default)
+  test("bound how long a client may take to send a request", () => {
+    expect(HTTP_SERVER_OPTIONS).toEqual({
+      headersTimeout: 10000,
+      requestTimeout: 30000,
+      connectionsCheckingInterval: 2000,
+    });
   });
 });
 

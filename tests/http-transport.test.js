@@ -64,6 +64,7 @@ function parseRpc(text) {
 
 describe("HTTP transport hardening", () => {
   let createHttpApp;
+  let createHttpServer;
   let createMcpServer;
   let resolveHttpConfig;
   let HTTP_SERVER_OPTIONS;
@@ -101,7 +102,7 @@ describe("HTTP transport hardening", () => {
       validateEnvironment: () => {},
     }));
 
-    ({ createHttpApp } = await import("../src/http/app.js"));
+    ({ createHttpApp, createHttpServer } = await import("../src/http/app.js"));
     ({ createMcpServer } = await import("../src/server.js"));
     ({ resolveHttpConfig, HTTP_SERVER_OPTIONS } = await import("../src/config/http.js"));
   });
@@ -496,23 +497,34 @@ describe("HTTP transport hardening", () => {
   });
 
   describe("slow requests", () => {
-    // The production timeouts, shortened so the test finishes quickly. Node
-    // checks them every connectionsCheckingInterval, so that is short too.
-    const SLOW_REQUEST_OPTIONS = {
-      ...HTTP_SERVER_OPTIONS,
-      headersTimeout: 300,
-      requestTimeout: 600,
-      connectionsCheckingInterval: 50,
-    };
     let port;
 
     beforeAll(async () => {
       const app = createHttpApp({ createMcpServer, bodyLimit: "4mb", allowedHosts: null });
+      // The production timeouts, shortened so the test finishes quickly. Node
+      // checks them every connectionsCheckingInterval, so that is short too.
+      const slowRequestOptions = {
+        ...HTTP_SERVER_OPTIONS,
+        headersTimeout: 300,
+        requestTimeout: 600,
+        connectionsCheckingInterval: 50,
+      };
       const server = await new Promise((resolve) => {
-        const s = http.createServer(SLOW_REQUEST_OPTIONS, app).listen(0, "127.0.0.1", () => resolve(s));
+        const s = createHttpServer(app, slowRequestOptions).listen(0, "127.0.0.1", () => resolve(s));
       });
       servers.push(server);
       port = server.address().port;
+    });
+
+    test("createHttpServer applies the production timeouts by default", () => {
+      const server = createHttpServer(createHttpApp({ createMcpServer, bodyLimit: "4mb", allowedHosts: null }));
+      try {
+        expect(server.headersTimeout).toBe(10000);
+        expect(server.requestTimeout).toBe(30000);
+        expect(server.connectionsCheckingInterval).toBe(2000);
+      } finally {
+        server.close();
+      }
     });
 
     // Send `partial`, then nothing more; resolve with what the server answers before it closes
@@ -688,6 +700,45 @@ describe("HTTP transport hardening", () => {
       const { code, stderr } = await runServer(["--http", "--host", "0.0.0.0"]);
       expect(code).toBe(1);
       expect(stderr).toContain("Refusing to listen on non-loopback host");
+    });
+
+    test("the CLI answers 408 to a request whose headers never complete", async () => {
+      const port = 39000 + Math.floor(Math.random() * 1000);
+      const child = spawn(process.execPath, [SERVER_PATH, "--http", String(port)], {
+        env: { PATH: process.env.PATH, INFLUXDB_TOKEN: "test-token" },
+      });
+      try {
+        await new Promise((resolve, reject) => {
+          const guard = setTimeout(() => reject(new Error("The CLI did not start within 5s")), 5000);
+          child.stderr.on("data", (chunk) => {
+            if (String(chunk).includes("listening on")) {
+              clearTimeout(guard);
+              resolve();
+            }
+          });
+          child.on("exit", () => reject(new Error("The CLI exited before it was listening")));
+        });
+        // The production headersTimeout is 10 s, enforced within the 2 s check interval
+        const answer = await new Promise((resolve, reject) => {
+          const socket = net.connect(port, "127.0.0.1", () => socket.write(`POST /mcp HTTP/1.1\r\nHost: localhost:${port}\r\n`));
+          let received = "";
+          const guard = setTimeout(() => {
+            socket.destroy();
+            reject(new Error("The CLI neither answered nor closed a stalled connection within 15s"));
+          }, 15000);
+          socket.setEncoding("utf8");
+          socket.on("data", (chunk) => (received += chunk));
+          socket.on("error", () => {});
+          socket.on("close", () => {
+            clearTimeout(guard);
+            resolve(received);
+          });
+        });
+        expect(answer).toMatch(/^HTTP\/1\.1 408 /);
+      } finally {
+        child.removeAllListeners("exit");
+        child.kill("SIGTERM");
+      }
     });
 
     test("listens on loopback by default and exits cleanly on SIGTERM", async () => {

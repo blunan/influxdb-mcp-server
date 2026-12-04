@@ -1,8 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
 import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
-import { DEFAULT_MAX_CONCURRENT } from "../config/http.js";
+import { DEFAULT_MAX_CONCURRENT, HTTP_SERVER_OPTIONS } from "../config/http.js";
 import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 import { traceTransport } from "../utils/traceTransport.js";
 
@@ -154,6 +155,10 @@ const methodNotAllowed = (req, res) => {
   res.set("Allow", "POST");
   jsonRpcError(res, 405, -32000, "Method not allowed for stateless transport.");
 };
+
+// The HTTP server for the app, with the slow-request timeouts. Express's
+// app.listen() would create one with Node's much longer defaults.
+export const createHttpServer = (app, options = HTTP_SERVER_OPTIONS) => createServer(options, app);
 
 // Build the Express app for the stateless Streamable HTTP transport. A fresh
 // MCP server and transport are created per request so no state is shared
