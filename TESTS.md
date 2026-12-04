@@ -47,6 +47,7 @@ These run with `npm test` and need neither Docker nor InfluxDB:
 - `tests/tool-schema.test.js` checks advertised tool schemas and annotations, read-only mode and the opt-in query resource. In read-only mode it calls the write tools, and with default settings it reads the query resource, and asserts both are refused with -32602 (`Tool ... not found` as an `isError` result, `Resource ... not found` as a thrown error)
 - `tests/prompts.test.js` fetches both prompts through the server and checks their content
 - `tests/csv-parsing.test.js` covers Flux CSV edge cases in the measurements resource
+- `tests/version.test.js` checks that the copies of the version (`package-lock.json`, the README's version pin and SECURITY.md's supported release line) match `package.json`, so a release updates all of them
 
 This runs with `npm run test:integration` and needs InfluxDB:
 
