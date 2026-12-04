@@ -241,7 +241,7 @@ The server acts with its InfluxDB token on behalf of whatever drives it: the MCP
 - **Prompt injection.** Data returned by queries (tag values, field strings, descriptions) is passed to the model and may contain instructions planted by whoever wrote it. Keep tool approval prompts on for write and query tools.
 - **TLS.** Put a TLS-terminating reverse proxy in front of the HTTP transport when it is reachable beyond your machine. Use `https://` for `INFLUXDB_URL`; for a private CA set `NODE_EXTRA_CA_CERTS`, never `NODE_TLS_REJECT_UNAUTHORIZED=0`.
 - **One shared bearer token.** `MCP_AUTH_TOKEN` gives every holder the same access, with no per-client identity or revocation. For multi-user deployments, put an authenticating proxy in front of the server.
-- **Secrets on disk and in config.** Prefer `*_FILE` variables or `--env-file` to inline tokens, restrict permissions on `claude_desktop_config.json`, and pin the package version you run (e.g. `npx influxdb-mcp-server@0.6.0`).
+- **Secrets on disk and in config.** Prefer `*_FILE` variables or `--env-file` to inline tokens, restrict permissions on `claude_desktop_config.json`, and pin the package version you run (e.g. `npx influxdb-mcp-server@0.6.1`).
 
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
