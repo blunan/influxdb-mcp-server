@@ -76,6 +76,77 @@ describe("MCP_HTTP_BODY_LIMIT", () => {
   });
 });
 
+describe("MCP_ALLOWED_HOSTS", () => {
+  const hosts = (value, host = "127.0.0.1") =>
+    resolveHttpConfig({ http: true, host }, { MCP_AUTH_TOKEN: STRONG_TOKEN, MCP_ALLOWED_HOSTS: value }).allowedHosts;
+
+  test.each([
+    ["[2001:0db8::1]", ["[2001:db8::1]"]],
+    ["2001:0DB8:0000:0000:0000:0000:0000:0001", ["[2001:db8::1]"]],
+    ["[2001:0db8::1]:3000", ["[2001:db8::1]"]],
+    ["MCP.Example.COM", ["mcp.example.com"]],
+    ["mcp.example.com:3000", ["mcp.example.com"]],
+    ["mcp.example.com.", ["mcp.example.com."]],
+    ["127.0.0.1:8080, LocalHost", ["127.0.0.1", "localhost"]],
+    ["bücher.example", ["xn--bcher-kva.example"]],
+  ])("canonicalizes %p", (value, expected) => {
+    expect(hosts(value)).toEqual(expected);
+  });
+
+  test.each([
+    "https://mcp.example.com",
+    "http://mcp.example.com:3000",
+    "mcp.example.com/mcp",
+    "mcp.example.com/",
+    "mcp.example.com?x=1",
+    "mcp.example.com?",
+    "mcp.example.com#frag",
+    "mcp.example.com\\evil",
+    "mcp.example.com:abc",
+    "mcp.example.com:99999",
+    "http:mcp.example.com",
+    "[2001:db8::1",
+    "mcp example.com",
+  ])("rejects %p and names it", (entry) => {
+    expect(() => hosts(`good.example,${entry}`)).toThrow(`Invalid MCP_ALLOWED_HOSTS entry "${entry}"`);
+  });
+
+  test.each(["user@mcp.example.com", "user:hunter2@mcp.example.com"])("rejects credentials in %p without echoing them", (entry) => {
+    let error;
+    try {
+      hosts(entry);
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).toContain("Invalid MCP_ALLOWED_HOSTS entry (contains credentials)");
+    expect(error.message).not.toContain("hunter2");
+    expect(error.message).not.toContain("user");
+  });
+
+  test("ignores empty entries", () => {
+    expect(hosts(" , good.example ,, ")).toEqual(["good.example"]);
+  });
+
+  test("canonicalizes the default loopback allowlist the same way", () => {
+    const allowed = (host) => resolveHttpConfig({ http: true, host }, {}).allowedHosts;
+    expect(allowed("127.0.0.2")).toEqual(["localhost", "127.0.0.1", "[::1]", "127.0.0.2"]);
+    expect(allowed("::1")).toEqual(["localhost", "127.0.0.1", "[::1]"]);
+    expect(allowed("[::1]")).toEqual(["localhost", "127.0.0.1", "[::1]"]);
+    expect(allowed("LOCALHOST")).toEqual(["localhost", "127.0.0.1", "[::1]"]);
+  });
+
+  test("refuses to start with an invalid entry", async () => {
+    // "listening on" stops the server if it wrongly starts, so the test fails instead of hanging
+    const { code, stderr } = await runServer(
+      ["--http", String(randomPort())],
+      { INFLUXDB_TOKEN: "t", MCP_ALLOWED_HOSTS: "https://mcp.example.com" },
+      "listening on",
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain('Invalid MCP_ALLOWED_HOSTS entry "https://mcp.example.com"');
+  });
+});
+
 describe("readSecret", () => {
   let dir;
 

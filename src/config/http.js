@@ -46,10 +46,32 @@ function parseBodyLimit(value) {
   return limit;
 }
 
-// Host header validation compares URL.hostname (no port, IPv6 in brackets)
+// Host header validation compares URL.hostname (lowercase, no port, IPv6 in
+// brackets and compressed), so entries are put into that form with the same
+// parser. Returns null if the value is not a plain host with an optional port.
 function toHostname(host) {
-  const withoutPort = host.replace(/^([^:[\]]+):\d+$/, "$1").replace(/^(\[[^\]]+\]):\d+$/, "$1");
-  return withoutPort.includes(":") && !withoutPort.startsWith("[") ? `[${withoutPort}]` : withoutPort;
+  // Unbracketed IPv6 such as "::1" is accepted for convenience
+  const authority = !host.startsWith("[") && host.split(":").length > 2 ? `[${host}]` : host;
+  // Characters that start a scheme, credentials, path, query or fragment
+  if (/[/?#@\\\s]/.test(authority)) return null;
+  try {
+    return new URL(`http://${authority}`).hostname || null;
+  } catch {
+    return null;
+  }
+}
+
+function parseAllowedHost(entry) {
+  const hostname = toHostname(entry);
+  if (hostname === null) {
+    // Credentials are not echoed back
+    const shown = entry.includes("@") ? "(contains credentials)" : `"${entry}"`;
+    throw new Error(
+      `Invalid MCP_ALLOWED_HOSTS entry ${shown}. Use a hostname with an optional port, e.g. "mcp.example.com" ` +
+        'or "[::1]:3000", without a scheme, credentials, path, query or fragment.',
+    );
+  }
+  return hostname;
 }
 
 function parseMaxConcurrent(value) {
@@ -84,11 +106,12 @@ function parseOrigins(value) {
     });
 }
 
-const parseList = (value) =>
+const parseHosts = (value) =>
   (value || "")
     .split(",")
-    .map((item) => toHostname(item.trim().toLowerCase()))
-    .filter(Boolean);
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map(parseAllowedHost);
 
 export function resolveHttpConfig(options = {}, env = process.env) {
   const port = parsePort(options.http);
@@ -119,7 +142,7 @@ export function resolveHttpConfig(options = {}, env = process.env) {
 
   // Without authentication, Host validation is the only defence against DNS
   // rebinding, so an unauthenticated non-loopback server must name its hosts
-  const configuredHosts = parseList(env.MCP_ALLOWED_HOSTS);
+  const configuredHosts = parseHosts(env.MCP_ALLOWED_HOSTS);
   if (!loopback && !authToken && configuredHosts.length === 0) {
     throw new Error(
       `Refusing to listen on non-loopback host "${host}" without authentication or MCP_ALLOWED_HOSTS. ` +
@@ -133,7 +156,7 @@ export function resolveHttpConfig(options = {}, env = process.env) {
   if (allowedHosts.length === 0) {
     // Include the bind address itself so e.g. --host 127.0.0.2 accepts its own Host
     allowedHosts = loopback
-      ? [...new Set(["localhost", "127.0.0.1", "[::1]", toHostname(host.toLowerCase())])]
+      ? [...new Set(["localhost", "127.0.0.1", "[::1]", toHostname(host) ?? host.toLowerCase()])]
       : null;
   }
 
