@@ -10,6 +10,17 @@ export const DEFAULT_BODY_LIMIT = "4mb";
 export const DEFAULT_MAX_CONCURRENT = 32;
 export const MIN_AUTH_TOKEN_LENGTH = 32;
 
+// Bounds on how long a client may take to send its request, so slow or
+// stalled connections cannot hold concurrency slots. requestTimeout covers
+// receiving the request only; a query that runs after the body has arrived is
+// not cut short. Node enforces both timeouts only every
+// connectionsCheckingInterval (30 s by default), so that is shortened too.
+export const HTTP_SERVER_OPTIONS = {
+  headersTimeout: 10_000,
+  requestTimeout: 30_000,
+  connectionsCheckingInterval: 2_000,
+};
+
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"];
 
 export const isLoopbackHost = (host) =>
@@ -28,8 +39,9 @@ function parseBodyLimit(value) {
   const limit = (value || DEFAULT_BODY_LIMIT).trim().toLowerCase();
   // body-parser silently disables size enforcement for unparseable limits, so
   // only accept values it is guaranteed to understand
-  if (!/^\d+(b|kb|mb)?$/.test(limit)) {
-    throw new Error(`Invalid MCP_HTTP_BODY_LIMIT "${value}". Use a size such as "512kb" or "4mb".`);
+  // A zero limit would reject every request body
+  if (!/^\d+(b|kb|mb)?$/.test(limit) || /^0+(b|kb|mb)?$/.test(limit)) {
+    throw new Error(`Invalid MCP_HTTP_BODY_LIMIT "${value}". Use a size above zero such as "512kb" or "4mb".`);
   }
   return limit;
 }

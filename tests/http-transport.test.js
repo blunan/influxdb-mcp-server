@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EventEmitter } from "node:events";
+import net from "node:net";
 import { waitForEvent } from "./support/events.js";
 
 jest.setTimeout(20000);
@@ -65,6 +66,7 @@ describe("HTTP transport hardening", () => {
   let createHttpApp;
   let createMcpServer;
   let resolveHttpConfig;
+  let HTTP_SERVER_OPTIONS;
   const servers = [];
   // A fake InfluxDB that holds every query open. It emits "received" for each
   // query and "closed" when the server drops the connection before answering.
@@ -101,7 +103,7 @@ describe("HTTP transport hardening", () => {
 
     ({ createHttpApp } = await import("../src/http/app.js"));
     ({ createMcpServer } = await import("../src/server.js"));
-    ({ resolveHttpConfig } = await import("../src/config/http.js"));
+    ({ resolveHttpConfig, HTTP_SERVER_OPTIONS } = await import("../src/config/http.js"));
   });
 
   afterAll(async () => {
@@ -309,6 +311,59 @@ describe("HTTP transport hardening", () => {
       const res = await request(port, { body: { jsonrpc: "2.0", id: 3, method: "tools/list", params: {} } });
       expect(res.status).toBe(200);
       expect(parseRpc(res.text).result.tools.map((tool) => tool.name)).toContain("query-data");
+    });
+  });
+
+  describe("slow requests", () => {
+    // The production timeouts, shortened so the test finishes quickly. Node
+    // checks them every connectionsCheckingInterval, so that is short too.
+    const SLOW_REQUEST_OPTIONS = {
+      ...HTTP_SERVER_OPTIONS,
+      headersTimeout: 300,
+      requestTimeout: 600,
+      connectionsCheckingInterval: 50,
+    };
+    let port;
+
+    beforeAll(async () => {
+      const app = createHttpApp({ createMcpServer, bodyLimit: "4mb", allowedHosts: null });
+      const server = await new Promise((resolve) => {
+        const s = http.createServer(SLOW_REQUEST_OPTIONS, app).listen(0, "127.0.0.1", () => resolve(s));
+      });
+      servers.push(server);
+      port = server.address().port;
+    });
+
+    // Send `partial`, then nothing more; resolve with what the server answers before it closes
+    function stallAfter(partial) {
+      return new Promise((resolve, reject) => {
+        const socket = net.connect(port, "127.0.0.1", () => socket.write(partial));
+        let received = "";
+        const guard = setTimeout(() => {
+          socket.destroy();
+          reject(new Error("The server neither answered nor closed the stalled connection within 5s"));
+        }, 5000);
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk) => (received += chunk));
+        socket.on("error", () => {});
+        socket.on("close", () => {
+          clearTimeout(guard);
+          resolve(received);
+        });
+      });
+    }
+
+    test("answers 408 when the request body is dripped too slowly", async () => {
+      const answer = await stallAfter(
+        `POST /mcp HTTP/1.1\r\nHost: localhost:${port}\r\nContent-Type: application/json\r\n` +
+          "Content-Length: 1000\r\n\r\n{",
+      );
+      expect(answer).toMatch(/^HTTP\/1\.1 408 /);
+    });
+
+    test("answers 408 when the request headers never complete", async () => {
+      const answer = await stallAfter(`POST /mcp HTTP/1.1\r\nHost: localhost:${port}\r\n`);
+      expect(answer).toMatch(/^HTTP\/1\.1 408 /);
     });
   });
 
