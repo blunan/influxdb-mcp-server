@@ -2,3 +2,7 @@
 !package.json
 !package-lock.json
 !src/
+# Kept after !src/ so they apply inside it too; a later ! rule would re-include them
+**/.env*
+**/*.env
+**/.DS_Store
