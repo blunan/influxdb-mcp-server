@@ -1,25 +1,24 @@
 import { influxRequest, QUERY_TIMEOUT_MS } from "../utils/influxClient.js";
 import { parseFluxCsv } from "../utils/csv.js";
 import { decodeUriParam } from "../utils/flux.js";
-import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: Query data as a resource
-export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }, extra) {
+export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }) {
   try {
     const orgName = decodeUriParam("orgName", rawOrgName);
     const decodedQuery = decodeUriParam("fluxQuery", fluxQuery);
-    logMcpDebug(`Query resource for org: ${sanitizeForLog(orgName, 255)}, query length: ${decodedQuery.length}`);
+    console.log(`Query resource for org: ${orgName}, query length: ${decodedQuery.length}`);
 
-    const responseText = await influxRequest(
+    const response = await influxRequest(
       `/api/v2/query?org=${encodeURIComponent(orgName)}`,
       {
         method: "POST",
         body: JSON.stringify({ query: decodedQuery, type: "flux" }),
-        signal: extra?.signal,
       },
       QUERY_TIMEOUT_MS,
     );
 
+    const responseText = await response.text();
     const tables = parseFluxCsv(responseText);
 
     // Tables can have different columns; report the union in first-seen order
@@ -38,9 +37,7 @@ export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }, extr
       }],
     };
   } catch (error) {
-    if (!extra?.signal?.aborted) {
-      console.error(`Error in query resource: ${sanitizeForLog(error.message, 500)}`);
-    }
+    console.error(`Error in query resource: ${error.message}`);
     return {
       contents: [{
         uri: uri.href,

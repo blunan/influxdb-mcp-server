@@ -15,18 +15,13 @@ describe("Hardening: helpers and resource handlers", () => {
   let resolveHttpConfig;
   let executeQuery;
   let bucketMeasurements;
-  let listOrganizations;
-  let listBuckets;
-  let writeData;
-  let createBucket;
-  let sanitizeForLog;
   let mockInfluxRequest;
-  let mockInfluxJson;
+
+  const csvResponse = (text) => ({ ok: true, status: 200, text: async () => text });
 
   beforeAll(async () => {
     jest.unstable_mockModule("../src/utils/influxClient.js", () => ({
       influxRequest: jest.fn(),
-      influxJson: jest.fn(),
       DEFAULT_TIMEOUT_MS: 10000,
       WRITE_TIMEOUT_MS: 30000,
       QUERY_TIMEOUT_MS: 60000,
@@ -47,85 +42,11 @@ describe("Hardening: helpers and resource handlers", () => {
     ({ resolveHttpConfig } = await import("../src/config/http.js"));
     ({ executeQuery } = await import("../src/handlers/queryHandler.js"));
     ({ bucketMeasurements } = await import("../src/handlers/measurementsHandler.js"));
-    ({ listOrganizations } = await import("../src/handlers/organizationsHandler.js"));
-    ({ listBuckets } = await import("../src/handlers/bucketsHandler.js"));
-    ({ writeData } = await import("../src/handlers/writeDataTool.js"));
-    ({ createBucket } = await import("../src/handlers/createBucketTool.js"));
-    ({ sanitizeForLog } = await import("../src/utils/loggerConfig.js"));
-    ({ influxRequest: mockInfluxRequest, influxJson: mockInfluxJson } = await import("../src/utils/influxClient.js"));
+    ({ influxRequest: mockInfluxRequest } = await import("../src/utils/influxClient.js"));
   });
 
   beforeEach(() => {
     mockInfluxRequest.mockReset();
-    mockInfluxJson.mockReset();
-  });
-
-  describe("log sanitizing", () => {
-    // What an InfluxDB error body could carry: a forged log line and a terminal escape
-    const hostile = "boom\nforged [ERROR] line\r\x1b[31m\u2028end";
-    const upstreamError = () => new Error(`InfluxDB API Error (500): ${hostile}`);
-
-    test("sanitizeForLog keeps printable ASCII on one line and bounds the length", () => {
-      expect(sanitizeForLog(hostile)).toBe("boom?forged [ERROR] line??[31m?end");
-      expect(sanitizeForLog(hostile)).not.toMatch(/[^\x20-\x7e]/);
-      expect(sanitizeForLog("x".repeat(100))).toHaveLength(64);
-      expect(sanitizeForLog("x".repeat(100), 10)).toBe("x".repeat(10));
-      expect(sanitizeForLog(undefined)).toBe("undefined");
-    });
-
-    // Each handler called with the MCP request's extra argument
-    const handlers = [
-      ["query resource", (extra) =>
-        executeQuery(new URL("influxdb://query/o/q"), { orgName: "o", fluxQuery: "q" }, extra)],
-      ["measurements resource", (extra) =>
-        bucketMeasurements(new URL("influxdb://bucket/b/measurements"), { bucketName: "b" }, extra)],
-      ["orgs resource", (extra) => listOrganizations(new URL("influxdb://orgs"), extra)],
-      ["buckets resource", (extra) => listBuckets(new URL("influxdb://buckets"), extra)],
-      ["write-data tool", (extra) => writeData({ org: "o", bucket: "b", data: "m v=1" }, extra)],
-      ["create-bucket tool", (extra) => createBucket({ name: "b", orgID: "0123456789abcdef" }, extra)],
-    ];
-
-    const failUpstream = (error) => {
-      mockInfluxRequest.mockRejectedValue(error);
-      mockInfluxJson.mockRejectedValue(error);
-    };
-
-    test.each(handlers)("the %s logs an upstream error as one sanitized line", async (_name, run) => {
-      failUpstream(upstreamError());
-      await run();
-      const lines = takeConsoleCalls("error");
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain("InfluxDB API Error (500): boom?forged [ERROR] line??[31m?end");
-      expect(lines[0]).not.toMatch(/[^\x20-\x7e]/);
-    });
-
-    test.each(handlers)("the %s does not log an error when the request was cancelled", async (_name, run) => {
-      const controller = new AbortController();
-      controller.abort();
-      failUpstream(new Error("InfluxDB request cancelled"));
-
-      const result = await run({ signal: controller.signal });
-
-      expect(takeConsoleCalls("error")).toEqual([]);
-      expect(JSON.stringify(result)).toContain("InfluxDB request cancelled");
-    });
-
-    test("handlers do not log org, bucket or query names unless debug logging is enabled", async () => {
-      const log = jest.spyOn(console, "log").mockImplementation(() => {});
-      try {
-        mockInfluxRequest.mockResolvedValue("");
-        mockInfluxJson.mockResolvedValue({});
-        await executeQuery(new URL("influxdb://query/secret-org/q"), { orgName: "secret-org", fluxQuery: "q" });
-        await bucketMeasurements(new URL("influxdb://bucket/secret-bucket/measurements"), {
-          bucketName: "secret-bucket",
-        });
-        await writeData({ org: "secret-org", bucket: "secret-bucket", data: "m v=1" });
-        await createBucket({ name: "secret-bucket", orgID: "0123456789abcdef" });
-        expect(log).not.toHaveBeenCalled();
-      } finally {
-        log.mockRestore();
-      }
-    });
   });
 
   describe("parseCsvRows", () => {
@@ -316,7 +237,7 @@ describe("Hardening: helpers and resource handlers", () => {
 
   describe("query resource", () => {
     test("parses CRLF, annotated, multi-table CSV into clean records", async () => {
-      mockInfluxRequest.mockResolvedValueOnce(
+      mockInfluxRequest.mockResolvedValueOnce(csvResponse(
         "#datatype,string,long,string,double\r\n" +
           ",result,table,host,_value\r\n" +
           ',_result,0,"server,01",1.5\r\n' +
@@ -324,7 +245,7 @@ describe("Hardening: helpers and resource handlers", () => {
           "#datatype,string,long,string\r\n" +
           ",result,table,region\r\n" +
           ",_result,1,eu\r\n",
-      );
+      ));
 
       const query = 'from(bucket: "b") |> range(start: -1h)';
       const uri = new URL(`influxdb://query/test-org/${encodeURIComponent(query)}`);
@@ -341,7 +262,7 @@ describe("Hardening: helpers and resource handlers", () => {
     });
 
     test("decodes the org name instead of double-encoding it", async () => {
-      mockInfluxRequest.mockResolvedValueOnce("");
+      mockInfluxRequest.mockResolvedValueOnce(csvResponse(""));
 
       const result = await executeQuery(new URL("influxdb://query/my%20org/q"), {
         orgName: "my%20org",
@@ -350,15 +271,6 @@ describe("Hardening: helpers and resource handlers", () => {
 
       expect(mockInfluxRequest.mock.calls[0][0]).toBe("/api/v2/query?org=my%20org");
       expect(JSON.parse(result.contents[0].text)).toEqual({ query: "buckets()", organization: "my org", data: [] });
-    });
-
-    test("passes the request's abort signal to InfluxDB", async () => {
-      mockInfluxRequest.mockResolvedValueOnce("");
-      const { signal } = new AbortController();
-
-      await executeQuery(new URL("influxdb://query/o/q"), { orgName: "o", fluxQuery: "buckets()" }, { signal });
-
-      expect(mockInfluxRequest.mock.calls[0][1].signal).toBe(signal);
     });
 
     test("reports malformed query encoding as an error", async () => {
@@ -371,7 +283,7 @@ describe("Hardening: helpers and resource handlers", () => {
 
   describe("measurements resource", () => {
     test("escapes the bucket name inside the Flux query", async () => {
-      mockInfluxRequest.mockResolvedValueOnce(",result,table,_value\r\n,,0,cpu\r\n");
+      mockInfluxRequest.mockResolvedValueOnce(csvResponse(",result,table,_value\r\n,,0,cpu\r\n"));
 
       const bucketName = encodeURIComponent('evil") |> drop() //${x}');
       const result = await bucketMeasurements(new URL(`influxdb://bucket/${bucketName}/measurements`), {
@@ -386,19 +298,10 @@ describe("Hardening: helpers and resource handlers", () => {
       });
     });
 
-    test("passes the request's abort signal to InfluxDB", async () => {
-      mockInfluxRequest.mockResolvedValueOnce("");
-      const { signal } = new AbortController();
-
-      await bucketMeasurements(new URL("influxdb://bucket/b/measurements"), { bucketName: "b" }, { signal });
-
-      expect(mockInfluxRequest.mock.calls[0][1].signal).toBe(signal);
-    });
-
     test("collects measurements across multiple tables", async () => {
-      mockInfluxRequest.mockResolvedValueOnce(
+      mockInfluxRequest.mockResolvedValueOnce(csvResponse(
         ",result,table,_value\r\n,,0,cpu\r\n\r\n,result,table,_value\r\n,,1,mem\r\n",
-      );
+      ));
 
       const result = await bucketMeasurements(new URL("influxdb://bucket/b/measurements"), { bucketName: "b" });
       expect(JSON.parse(result.contents[0].text).measurements).toEqual(["cpu", "mem"]);

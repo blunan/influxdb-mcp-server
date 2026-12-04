@@ -1,18 +1,19 @@
-import { influxJson } from "../utils/influxClient.js";
+import { influxRequest } from "../utils/influxClient.js";
 
 // Tool: Create Organization
-export async function createOrg({ name, description }, extra) {
+export async function createOrg({ name, description }) {
   try {
     const orgData = {
       name,
       description,
     };
 
-    const org = await influxJson("/api/v2/orgs", {
+    const response = await influxRequest("/api/v2/orgs", {
       method: "POST",
       body: JSON.stringify(orgData),
-      signal: extra?.signal,
     });
+
+    const org = await response.json();
 
     return {
       content: [{

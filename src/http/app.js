@@ -1,10 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { createServer } from "node:http";
 import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
-import { DEFAULT_MAX_CONCURRENT, HTTP_SERVER_OPTIONS } from "../config/http.js";
-import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
+import { DEFAULT_MAX_CONCURRENT } from "../config/http.js";
+import { logMcpDebug } from "../utils/loggerConfig.js";
 import { traceTransport } from "../utils/traceTransport.js";
 
 const jsonRpcError = (res, status, code, message, id = null) =>
@@ -41,47 +40,6 @@ function originValidation(allowedOrigins) {
   };
 }
 
-// CORS for the origins in MCP_ALLOWED_ORIGINS, so browser-based MCP clients
-// can connect. Runs after originValidation, so any Origin seen here is listed.
-// The allowed methods include GET and DELETE because the SDK client sends
-// GET /mcp right after initialize and expects the 405 answer; a preflight that
-// refused GET would fail in the browser before that answer arrived. Neither
-// "*" nor credentials are ever allowed.
-const CORS_ALLOW_METHODS = "GET, POST, DELETE";
-const CORS_ALLOW_HEADERS = "Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID";
-const CORS_EXPOSE_HEADERS = "WWW-Authenticate, Mcp-Session-Id";
-const CORS_MAX_AGE_SECONDS = "600";
-
-function corsHeaders(allowedOrigins) {
-  const allowed = new Set(allowedOrigins);
-  return (req, res, next) => {
-    const origin = req.headers.origin?.toLowerCase().replace(/\/$/, "");
-    if (origin !== undefined && allowed.has(origin)) {
-      res.set({
-        "Access-Control-Allow-Origin": origin,
-        "Access-Control-Expose-Headers": CORS_EXPOSE_HEADERS,
-      });
-      res.vary("Origin");
-    }
-    next();
-  };
-}
-
-// Answer a browser's preflight. Preflights carry no credentials, so this runs
-// before bearer authentication; it reveals nothing beyond the CORS policy.
-function corsPreflight(req, res, next) {
-  if (req.headers.origin === undefined) {
-    next();
-    return;
-  }
-  res.set({
-    "Access-Control-Allow-Methods": CORS_ALLOW_METHODS,
-    "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
-    "Access-Control-Max-Age": CORS_MAX_AGE_SECONDS,
-  });
-  res.status(204).end();
-}
-
 // Bound the number of requests in flight; each can hold a long InfluxDB query
 function concurrencyLimit(maxConcurrent) {
   let inFlight = 0;
@@ -104,6 +62,15 @@ function concurrencyLimit(maxConcurrent) {
     next();
   };
 }
+
+// Keep log lines single-line and short: these values come from the client.
+// Only printable ASCII is kept. The final replace never matches after that;
+// it is the newline-removal form CodeQL's log-injection check recognizes.
+const sanitizeForLog = (value) =>
+  String(value)
+    .replace(/[^\x20-\x7e]/g, "?")
+    .slice(0, 64)
+    .replace(/\n/g, "");
 
 // JSON-RPC methods in a request, with the tool name for tools/call. Arguments,
 // resource URIs and other params are never logged.
@@ -156,10 +123,6 @@ const methodNotAllowed = (req, res) => {
   jsonRpcError(res, 405, -32000, "Method not allowed for stateless transport.");
 };
 
-// The HTTP server for the app, with the slow-request timeouts. Express's
-// app.listen() would create one with Node's much longer defaults.
-export const createHttpServer = (app, options = HTTP_SERVER_OPTIONS) => createServer(options, app);
-
 // Build the Express app for the stateless Streamable HTTP transport. A fresh
 // MCP server and transport are created per request so no state is shared
 // between clients.
@@ -183,17 +146,13 @@ export function createHttpApp({
     app.use(hostHeaderValidation(allowedHosts));
   }
   app.use(originValidation(allowedOrigins));
-  if (allowedOrigins.length > 0) {
-    app.use(corsHeaders(allowedOrigins));
-    app.options("/mcp", corsPreflight);
-  }
   if (authToken) {
     app.use(bearerAuth(authToken));
   }
+  app.use(concurrencyLimit(maxConcurrent));
+  app.use(express.json({ limit: bodyLimit }));
 
-  // Only POST /mcp does real work, so only it takes a concurrency slot and
-  // reads a body; everything else is answered cheaply below
-  app.post("/mcp", concurrencyLimit(maxConcurrent), express.json({ limit: bodyLimit }), async (req, res) => {
+  app.post("/mcp", async (req, res) => {
     logMcpDebug("HTTP POST /mcp received, creating new server and transport.");
     const server = createMcpServer();
     const transport = new StreamableHTTPServerTransport({
@@ -223,20 +182,10 @@ export function createHttpApp({
   app.get("/mcp", methodNotAllowed);
   app.delete("/mcp", methodNotAllowed);
 
-  // Answer unknown paths and methods in JSON-RPC too, not with Express's HTML page
-  app.use((req, res) => {
-    jsonRpcError(res, 404, -32000, "Not found");
-  });
-
   // Report body-parser failures as JSON-RPC errors instead of HTML pages
   app.use((error, req, res, next) => {
     if (res.headersSent) {
       next(error);
-      return;
-    }
-    if (error.type === "request.aborted") {
-      // The client disconnected, or the server timed out a slow request, while
-      // the body was still arriving; there is nobody left to answer
       return;
     }
     if (error.type === "entity.too.large") {
@@ -244,11 +193,7 @@ export function createHttpApp({
     } else if (error.type === "entity.parse.failed") {
       jsonRpcError(res, 400, -32700, "Parse error");
     } else {
-      // The message can quote client headers (e.g. an unsupported charset)
-      console.error(
-        `Unhandled HTTP error (${sanitizeForLog(error.type ?? error.name)}): ${sanitizeForLog(error.message, 500)}`,
-      );
-      logMcpDebug(`Unhandled HTTP error stack: ${sanitizeForLog(error.stack, 2000)}`);
+      console.error("Unhandled HTTP error:", error);
       jsonRpcError(res, error.status || 500, -32603, "Internal server error");
     }
   });

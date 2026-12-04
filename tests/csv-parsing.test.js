@@ -11,7 +11,6 @@ describe("CSV Parsing Edge Cases - Issue #8", () => {
     // Mock the influxClient module before importing the handler
     jest.unstable_mockModule("../src/utils/influxClient.js", () => ({
       influxRequest: jest.fn(),
-      influxJson: jest.fn(),
       DEFAULT_TIMEOUT_MS: 10000,
       WRITE_TIMEOUT_MS: 30000,
       QUERY_TIMEOUT_MS: 60000,
@@ -58,7 +57,11 @@ describe("CSV Parsing Edge Cases - Issue #8", () => {
       ",,0,memory_usage\n";
 
     // Mock the influxRequest to return this problematic CSV
-    mockInfluxRequest.mockResolvedValueOnce(problematicCsvResponse);
+    mockInfluxRequest.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      text: async () => problematicCsvResponse,
+    });
 
     // Call the handler
     const uri = new URL("influxdb://bucket/test-bucket/measurements");
@@ -96,7 +99,11 @@ describe("CSV Parsing Edge Cases - Issue #8", () => {
       ",,0,disk_usage\n" +
       ",,0,network_traffic\n";
 
-    mockInfluxRequest.mockResolvedValueOnce(csvWithWhitespace);
+    mockInfluxRequest.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      text: async () => csvWithWhitespace,
+    });
 
     const uri = new URL("influxdb://bucket/test-bucket/measurements");
     const params = { bucketName: "test-bucket" };
@@ -124,7 +131,11 @@ describe("CSV Parsing Edge Cases - Issue #8", () => {
       ",result,table,_value\r\n" +
       ",,0,sensor_data\r\n";
 
-    mockInfluxRequest.mockResolvedValueOnce(csvWithMetadata);
+    mockInfluxRequest.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      text: async () => csvWithMetadata,
+    });
 
     const uri = new URL("influxdb://bucket/test-bucket/measurements");
     const params = { bucketName: "test-bucket" };
@@ -146,7 +157,11 @@ describe("CSV Parsing Edge Cases - Issue #8", () => {
       "#datatype,string,long,string\r\n" +
       "#group,false,false,false\r\n";
 
-    mockInfluxRequest.mockResolvedValueOnce(emptyCsv);
+    mockInfluxRequest.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      text: async () => emptyCsv,
+    });
 
     const uri = new URL("influxdb://bucket/test-bucket/measurements");
     const params = { bucketName: "test-bucket" };
@@ -169,7 +184,11 @@ describe("CSV Parsing Edge Cases - Issue #8", () => {
       ",result,table,measurement\r\n" +
       ",,0,cpu_usage\r\n";
 
-    mockInfluxRequest.mockResolvedValueOnce(csvWithoutValue);
+    mockInfluxRequest.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      text: async () => csvWithoutValue,
+    });
 
     const uri = new URL("influxdb://bucket/test-bucket/measurements");
     const params = { bucketName: "test-bucket" };
@@ -195,7 +214,11 @@ describe("CSV Parsing Edge Cases - Issue #8", () => {
       ",,0,  temperature  \r\n" +
       ",,0,memory_usage   \r\n";
 
-    mockInfluxRequest.mockResolvedValueOnce(csvWithValueWhitespace);
+    mockInfluxRequest.mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      text: async () => csvWithValueWhitespace,
+    });
 
     const uri = new URL("influxdb://bucket/test-bucket/measurements");
     const params = { bucketName: "test-bucket" };

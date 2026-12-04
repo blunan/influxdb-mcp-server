@@ -12,7 +12,7 @@ import { configureLogger } from "./utils/loggerConfig.js";
 import { traceTransport } from "./utils/traceTransport.js";
 
 import { createMcpServer } from "./server.js";
-import { createHttpApp, createHttpServer } from "./http/app.js";
+import { createHttpApp } from "./http/app.js";
 
 // Configure logger and validate environment
 configureLogger();
@@ -72,7 +72,7 @@ if (options.http === undefined) {
   const { port, host, authToken, allowUnauthenticated, allowedHosts, allowedOrigins, maxConcurrent } = config;
   const app = createHttpApp({ createMcpServer, ...config });
 
-  const httpServer = createHttpServer(app).listen(port, host, () => {
+  const httpServer = app.listen(port, host, () => {
     const displayHost = host.includes(":") ? `[${host}]` : host;
     console.log(`MCP Streamable HTTP Server listening on http://${displayHost}:${port}/mcp`);
     console.log(
@@ -83,12 +83,6 @@ if (options.http === undefined) {
       `Allowed browser origins: ${allowedOrigins.length ? allowedOrigins.join(", ") : "none"}; ` +
         `max concurrent requests: ${maxConcurrent}`,
     );
-    if (allowedOrigins.length > 0 && !authToken) {
-      console.warn(
-        "MCP_ALLOWED_ORIGINS is set without MCP_AUTH_TOKEN: scripts running on those origins can use the InfluxDB " +
-          "token through this server. Set MCP_AUTH_TOKEN to require a bearer token.",
-      );
-    }
     if (!authToken && allowUnauthenticated) {
       console.warn(
         `MCP_HTTP_ALLOW_UNAUTHENTICATED is set: anyone who can reach ${displayHost}:${port} can use the InfluxDB token.`,

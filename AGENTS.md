@@ -5,7 +5,7 @@
 - `src/` contains the MCP server logic, including transports, handlers, prompts, and utilities.
   - `src/index.js` is the CLI entry point.
   - `src/server.js` creates the MCP server and registers resources, tools, and prompts.
-  - `src/http/app.js` implements the Express app for the Streamable HTTP transport, including Host and Origin validation, CORS for `MCP_ALLOWED_ORIGINS`, authentication, request-size and concurrency limits, and the access log. It also exports `createHttpServer`, which applies the slow-request timeouts from `HTTP_SERVER_OPTIONS`.
+  - `src/http/app.js` implements the Express app for the Streamable HTTP transport, including Host and Origin validation, authentication, request-size and concurrency limits, and the access log.
   - `src/handlers/` contains resource and tool implementations.
   - `src/prompts/` stores reusable prompt templates.
   - `src/config/` contains environment, HTTP transport and secret-file configuration (`env.js`, `http.js` and `secrets.js`).
@@ -41,9 +41,7 @@
 - Reuse shared utilities such as `configureLogger` and `validateEnvironment` rather than duplicating setup logic.
 - When adding CLI options, extend the Commander configuration near the top of `src/index.js`. HTTP transport settings belong in `src/config/http.js`.
 - Interpolate user-supplied values into Flux only through `fluxString()` (`src/utils/flux.js`).
-- Route InfluxDB calls through `influxRequest()` so request timeouts, response size limits and redirect refusal are applied. It resolves to the response body as text (`""` for 204 or no body); use `influxJson()` to parse JSON. Both honour `options.signal`.
-- Handlers take the SDK `extra` argument and pass `extra?.signal` to `influxRequest`/`influxJson`, so a client disconnect or `notifications/cancelled` aborts the InfluxDB request. Do not log a cancelled request as an error.
-- Pass any log line built from client or upstream text through `sanitizeForLog(value, maxLength = 64)` from `src/utils/loggerConfig.js`. Log lines that name orgs, buckets or queries use `logMcpDebug`.
+- Route InfluxDB calls through `influxRequest()` so request timeouts, response size limits and redirect refusal are applied.
 - Register tools with `registerTool` and conservative annotations; keep write and admin tools out of read-only mode.
 
 ## Testing Guidelines
@@ -59,8 +57,7 @@
 - Run the server in tests with `withMcpClient()` from `tests/support/mcp.js`. It passes only `PATH` and the given variables, and stops the server afterwards.
 - Check tool results with `toolText()`, which fails on `isError`, and resource reads with `resourceJson()`, which fails on an `error` key. Verify side effects through the InfluxDB API, by the ID a tool reports.
 - Tests fail if they log to `console.error` or `console.warn`. Take expected messages with `takeConsoleCalls()` from `tests/support/console.js` and assert on them.
-- Tests mock `src/config/env.js` and `src/utils/influxClient.js` using explicit export lists (the latter must include `influxJson`). Update these mocks when adding exports imported by handlers.
-- Wait for asynchronous events with `waitForEvent()` from `tests/support/events.js`; it is bounded and fails with a message instead of hanging.
+- Tests mock `src/config/env.js` and `src/utils/influxClient.js` using explicit export lists. Update these mocks when adding exports imported by handlers.
 - Add lightweight mocks when new code cannot be exercised end-to-end.
 - Before opening a PR, run `npm test` and `scripts/test-influx.sh` (or rely on CI for the integration suites) and verify that all tests pass.
 
@@ -80,11 +77,11 @@
 - **HTTP transport (`--http` only):**
   - `MCP_HTTP_HOST` — bind interface; defaults to `127.0.0.1`. Equivalent to `--host`.
   - `MCP_AUTH_TOKEN` — requires an `Authorization: Bearer` token of at least 32 characters (or `MCP_AUTH_TOKEN_FILE`). Mandatory for non-loopback interfaces unless unauthenticated access is explicitly enabled.
-  - `MCP_ALLOWED_HOSTS` — comma-separated Host header allowlist, canonicalized at startup; entries with a scheme, credentials, path, query or fragment are rejected. Required for unauthenticated non-loopback servers.
-  - `MCP_ALLOWED_ORIGINS` — comma-separated browser origins allowed; requests with any other `Origin` header are rejected. Listed origins get CORS headers (never `*` or credentials), and startup warns when no `MCP_AUTH_TOKEN` is set.
+  - `MCP_ALLOWED_HOSTS` — comma-separated Host header allowlist. Required for unauthenticated non-loopback servers.
+  - `MCP_ALLOWED_ORIGINS` — comma-separated browser origins allowed; requests with any other `Origin` header are rejected.
   - `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` — explicitly opts out of the authentication requirement on non-loopback interfaces.
   - `MCP_HTTP_MAX_CONCURRENT` — maximum concurrent requests; defaults to 32.
-  - `MCP_HTTP_BODY_LIMIT` — maximum HTTP request body size; defaults to `4mb`; zero is rejected.
+  - `MCP_HTTP_BODY_LIMIT` — maximum HTTP request body size; defaults to `4mb`.
 
 ## Security & Configuration Guidelines
 

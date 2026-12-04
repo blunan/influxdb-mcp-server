@@ -10,17 +10,6 @@ export const DEFAULT_BODY_LIMIT = "4mb";
 export const DEFAULT_MAX_CONCURRENT = 32;
 export const MIN_AUTH_TOKEN_LENGTH = 32;
 
-// Bounds on how long a client may take to send its request, so slow or
-// stalled connections cannot hold concurrency slots. requestTimeout covers
-// receiving the request only; a query that runs after the body has arrived is
-// not cut short. Node enforces both timeouts only every
-// connectionsCheckingInterval (30 s by default), so that is shortened too.
-export const HTTP_SERVER_OPTIONS = {
-  headersTimeout: 10_000,
-  requestTimeout: 30_000,
-  connectionsCheckingInterval: 2_000,
-};
-
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"];
 
 export const isLoopbackHost = (host) =>
@@ -39,39 +28,16 @@ function parseBodyLimit(value) {
   const limit = (value || DEFAULT_BODY_LIMIT).trim().toLowerCase();
   // body-parser silently disables size enforcement for unparseable limits, so
   // only accept values it is guaranteed to understand
-  // A zero limit would reject every request body
-  if (!/^\d+(b|kb|mb)?$/.test(limit) || /^0+(b|kb|mb)?$/.test(limit)) {
-    throw new Error(`Invalid MCP_HTTP_BODY_LIMIT "${value}". Use a size above zero such as "512kb" or "4mb".`);
+  if (!/^\d+(b|kb|mb)?$/.test(limit)) {
+    throw new Error(`Invalid MCP_HTTP_BODY_LIMIT "${value}". Use a size such as "512kb" or "4mb".`);
   }
   return limit;
 }
 
-// Host header validation compares URL.hostname (lowercase, no port, IPv6 in
-// brackets and compressed), so entries are put into that form with the same
-// parser. Returns null if the value is not a plain host with an optional port.
+// Host header validation compares URL.hostname (no port, IPv6 in brackets)
 function toHostname(host) {
-  // Unbracketed IPv6 such as "::1" is accepted for convenience
-  const authority = !host.startsWith("[") && host.split(":").length > 2 ? `[${host}]` : host;
-  // Characters that start a scheme, credentials, path, query or fragment
-  if (/[/?#@\\\s]/.test(authority)) return null;
-  try {
-    return new URL(`http://${authority}`).hostname || null;
-  } catch {
-    return null;
-  }
-}
-
-function parseAllowedHost(entry) {
-  const hostname = toHostname(entry);
-  if (hostname === null) {
-    // Credentials are not echoed back
-    const shown = entry.includes("@") ? "(contains credentials)" : `"${entry}"`;
-    throw new Error(
-      `Invalid MCP_ALLOWED_HOSTS entry ${shown}. Use a hostname with an optional port, e.g. "mcp.example.com" ` +
-        'or "[::1]:3000", without a scheme, credentials, path, query or fragment.',
-    );
-  }
-  return hostname;
+  const withoutPort = host.replace(/^([^:[\]]+):\d+$/, "$1").replace(/^(\[[^\]]+\]):\d+$/, "$1");
+  return withoutPort.includes(":") && !withoutPort.startsWith("[") ? `[${withoutPort}]` : withoutPort;
 }
 
 function parseMaxConcurrent(value) {
@@ -106,12 +72,11 @@ function parseOrigins(value) {
     });
 }
 
-const parseHosts = (value) =>
+const parseList = (value) =>
   (value || "")
     .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean)
-    .map(parseAllowedHost);
+    .map((item) => toHostname(item.trim().toLowerCase()))
+    .filter(Boolean);
 
 export function resolveHttpConfig(options = {}, env = process.env) {
   const port = parsePort(options.http);
@@ -142,7 +107,7 @@ export function resolveHttpConfig(options = {}, env = process.env) {
 
   // Without authentication, Host validation is the only defence against DNS
   // rebinding, so an unauthenticated non-loopback server must name its hosts
-  const configuredHosts = parseHosts(env.MCP_ALLOWED_HOSTS);
+  const configuredHosts = parseList(env.MCP_ALLOWED_HOSTS);
   if (!loopback && !authToken && configuredHosts.length === 0) {
     throw new Error(
       `Refusing to listen on non-loopback host "${host}" without authentication or MCP_ALLOWED_HOSTS. ` +
@@ -156,7 +121,7 @@ export function resolveHttpConfig(options = {}, env = process.env) {
   if (allowedHosts.length === 0) {
     // Include the bind address itself so e.g. --host 127.0.0.2 accepts its own Host
     allowedHosts = loopback
-      ? [...new Set(["localhost", "127.0.0.1", "[::1]", toHostname(host) ?? host.toLowerCase()])]
+      ? [...new Set(["localhost", "127.0.0.1", "[::1]", toHostname(host.toLowerCase())])]
       : null;
   }
 

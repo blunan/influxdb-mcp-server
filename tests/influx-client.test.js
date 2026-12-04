@@ -1,8 +1,6 @@
 import { jest } from "@jest/globals";
-import { EventEmitter } from "node:events";
 import http from "node:http";
 import { takeConsoleCalls } from "./support/console.js";
-import { waitForEvent } from "./support/events.js";
 
 jest.setTimeout(10000);
 
@@ -11,26 +9,10 @@ const MAX_BYTES = 1024;
 
 describe("influxRequest timeouts and limits", () => {
   let influxRequest;
-  let influxJson;
   let server;
-  // "received <path>" when a /cancel/ request arrives and "closed <path>" when
-  // its connection goes away before a response was completed
-  const upstream = new EventEmitter();
 
   beforeAll(async () => {
     server = http.createServer((req, res) => {
-      if (req.url.startsWith("/cancel/")) {
-        res.on("close", () => {
-          if (!res.writableFinished) upstream.emit(`closed ${req.url}`);
-        });
-        if (req.url === "/cancel/body") {
-          res.writeHead(200, { "Content-Type": "text/csv" });
-          res.write(",result\r\n", () => upstream.emit(`received ${req.url}`)); // never finish the body
-        } else {
-          upstream.emit(`received ${req.url}`); // never respond
-        }
-        return;
-      }
       if (req.url === "/headers-hang") return; // never respond
       if (req.url === "/body-hang") {
         res.writeHead(200, { "Content-Type": "text/csv" });
@@ -39,10 +21,6 @@ describe("influxRequest timeouts and limits", () => {
       }
       if (req.url === "/no-content") {
         res.writeHead(204).end();
-        return;
-      }
-      if (req.url === "/json") {
-        res.writeHead(200, { "Content-Type": "application/json" }).end('{"ok":true}');
         return;
       }
       if (req.url === "/exact-limit") {
@@ -86,7 +64,7 @@ describe("influxRequest timeouts and limits", () => {
       ENABLE_QUERY_RESOURCE: false,
       validateEnvironment: () => {},
     }));
-    ({ influxRequest, influxJson } = await import("../src/utils/influxClient.js"));
+    ({ influxRequest } = await import("../src/utils/influxClient.js"));
   });
 
   afterAll(async () => {
@@ -102,24 +80,13 @@ describe("influxRequest timeouts and limits", () => {
   });
 
   test("times out when the response body stalls", async () => {
-    await expect(influxRequest("/body-hang", {}, 200)).rejects.toThrow("timed out after 200ms");
+    const response = await influxRequest("/body-hang", {}, 200);
+    await expect(response.text()).rejects.toThrow("timed out after 200ms");
   });
 
-  test("resolves 204 responses to an empty body", async () => {
-    await expect(influxRequest("/no-content", { method: "POST" }, 200)).resolves.toBe("");
-  });
-
-  test("influxJson parses the response body", async () => {
-    await expect(influxJson("/json", {}, 2000)).resolves.toEqual({ ok: true });
-  });
-
-  test("influxJson reports a body that is not JSON", async () => {
-    await expect(influxJson("/exact-limit", {}, 2000)).rejects.toThrow(SyntaxError);
-  });
-
-  test("influxJson passes errors and timeouts through", async () => {
-    await expect(influxJson("/bad", {}, 200)).rejects.toThrow("InfluxDB API Error (400): bad request");
-    await expect(influxJson("/body-hang", {}, 200)).rejects.toThrow("timed out after 200ms");
+  test("resolves 204 responses without reading a body", async () => {
+    const response = await influxRequest("/no-content", { method: "POST" }, 200);
+    expect(response.status).toBe(204);
   });
 
   test("includes the InfluxDB error body in failures", async () => {
@@ -127,16 +94,19 @@ describe("influxRequest timeouts and limits", () => {
   });
 
   test("reads bodies up to the size limit", async () => {
-    await expect(influxRequest("/exact-limit", {}, 2000)).resolves.toHaveLength(MAX_BYTES);
+    const response = await influxRequest("/exact-limit", {}, 2000);
+    await expect(response.text()).resolves.toHaveLength(MAX_BYTES);
   });
 
   test("rejects bodies whose Content-Length exceeds the limit", async () => {
-    await expect(influxRequest("/oversize-declared", {}, 2000)).rejects.toThrow(`InfluxDB response exceeded ${MAX_BYTES} bytes`);
+    const response = await influxRequest("/oversize-declared", {}, 2000);
+    await expect(response.text()).rejects.toThrow(`InfluxDB response exceeded ${MAX_BYTES} bytes`);
   });
 
   test("stops reading a streamed body once it exceeds the limit", async () => {
+    const response = await influxRequest("/oversize-endless", {}, 5000);
     const started = Date.now();
-    await expect(influxJson("/oversize-endless", {}, 5000)).rejects.toThrow(`InfluxDB response exceeded ${MAX_BYTES} bytes`);
+    await expect(response.json()).rejects.toThrow(`InfluxDB response exceeded ${MAX_BYTES} bytes`);
     expect(Date.now() - started).toBeLessThan(4000);
   });
 
@@ -178,72 +148,6 @@ describe("influxRequest timeouts and limits", () => {
     } finally {
       log.mockRestore();
     }
-  });
-
-  describe("caller cancellation", () => {
-    // Abort the request once the upstream has it, and check that the upstream
-    // sees the connection close
-    async function abortInFlight(path) {
-      const controller = new AbortController();
-      const received = waitForEvent(upstream, `received ${path}`, `${path} to reach the upstream`);
-      const closed = waitForEvent(upstream, `closed ${path}`, `the upstream request ${path} to close`);
-      const result = influxRequest(path, { signal: controller.signal }, 30000).catch((error) => error);
-      await received;
-      controller.abort();
-      await closed;
-      return result;
-    }
-
-    test("abandons the upstream request while waiting for response headers", async () => {
-      const error = await abortInFlight("/cancel/headers");
-      expect(error).toEqual(new Error("InfluxDB request cancelled"));
-    });
-
-    test("abandons the upstream request while the response body is pending", async () => {
-      const error = await abortInFlight("/cancel/body");
-      expect(error).toEqual(new Error("InfluxDB request cancelled"));
-    });
-
-    test("does not log a cancellation as an error", async () => {
-      await abortInFlight("/cancel/headers");
-      expect(takeConsoleCalls("error")).toEqual([]);
-    });
-
-    test("rejects without a request when the signal is already aborted", async () => {
-      let reached = false;
-      const onReached = () => (reached = true);
-      upstream.on("received /cancel/never", onReached);
-      try {
-        const controller = new AbortController();
-        controller.abort();
-        await expect(influxRequest("/cancel/never", { signal: controller.signal }, 2000)).rejects.toThrow(
-          "InfluxDB request cancelled",
-        );
-        // A request sent by the call above would almost certainly reach the
-        // upstream before this probe does. Code that sent it and ignored the
-        // signal would also time out above instead of rejecting as cancelled
-        const probeArrived = waitForEvent(upstream, "received /cancel/probe", "the probe to reach the upstream");
-        const probeController = new AbortController();
-        const probe = influxRequest("/cancel/probe", { signal: probeController.signal }, 30000).catch((error) => error);
-        await probeArrived;
-        probeController.abort();
-        await probe;
-      } finally {
-        upstream.off("received /cancel/never", onReached);
-      }
-      expect(reached).toBe(false);
-    });
-
-    test("still reports a timeout when the caller's signal is not aborted", async () => {
-      const { signal } = new AbortController();
-      await expect(influxRequest("/headers-hang", { signal }, 200)).rejects.toThrow("timed out after 200ms");
-      expect(takeConsoleCalls("error")).toHaveLength(1);
-    });
-
-    test("keeps working with a signal that never fires", async () => {
-      const { signal } = new AbortController();
-      await expect(influxRequest("/json", { signal }, 2000)).resolves.toBe('{"ok":true}');
-    });
   });
 
   test.each(["@other.example/api/v2/orgs", "api/v2/orgs", ".other.example/", "", undefined])(
