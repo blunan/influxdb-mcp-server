@@ -21,7 +21,7 @@ import { createOrg } from "./handlers/createOrgTool.js";
 import { fluxQueryExamplesPrompt } from "./prompts/fluxQueryExamplesPrompt.js";
 import { lineProtocolGuidePrompt } from "./prompts/lineProtocolGuidePrompt.js";
 
-const { version } = createRequire(import.meta.url)("../package.json");
+export const { version } = createRequire(import.meta.url)("../package.json");
 
 // Params backed by an env default are optional; otherwise keep them required so
 // the advertised schema matches what the handler will actually accept

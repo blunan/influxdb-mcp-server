@@ -11,21 +11,22 @@ import { resolveHttpConfig, SHUTDOWN_GRACE_MS } from "./config/http.js";
 import { configureLogger } from "./utils/loggerConfig.js";
 import { traceTransport } from "./utils/traceTransport.js";
 
-import { createMcpServer } from "./server.js";
+import { createMcpServer, version } from "./server.js";
 import { createHttpApp, createHttpServer } from "./http/app.js";
 
-// Configure logger and validate environment
 configureLogger();
-validateEnvironment();
 
-// Parse command-line arguments
+// Parse command-line arguments first, so --help and --version work without a token
 program
+  .version(version)
   .option("--http [port]", "Start server with Streamable HTTP transport on specified port (default: 3000)")
   .option("--host <host>", "Interface for the HTTP transport to listen on (default: 127.0.0.1, or MCP_HTTP_HOST)")
   .option("--stdio", "Force stdio transport (default behavior)")
   .parse(process.argv);
 
 const options = program.opts();
+
+validateEnvironment();
 
 if (options.http !== undefined && options.stdio) {
   console.error("Cannot use --http and --stdio at the same time. Please choose one transport.");

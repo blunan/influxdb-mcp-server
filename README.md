@@ -179,6 +179,8 @@ INFLUXDB_TOKEN=your_token influxdb-mcp-server --stdio
 INFLUXDB_TOKEN=your_token influxdb-mcp-server --http 8080
 ```
 
+Run `influxdb-mcp-server --help` to list the options, or `--version` to print the version. Neither needs `INFLUXDB_TOKEN`.
+
 ### HTTP transport security
 
 Anyone who can reach the HTTP endpoint can read and write InfluxDB with the server's `INFLUXDB_TOKEN`, so the HTTP transport is locked down by default:
