@@ -1,5 +1,5 @@
 import { influxRequest, QUERY_TIMEOUT_MS } from "../utils/influxClient.js";
-import { parseFluxCsv } from "../utils/csv.js";
+import { extractFluxColumn } from "../utils/csv.js";
 import { decodeUriParam, fluxString } from "../utils/flux.js";
 import { DEFAULT_ORG } from "../config/env.js";
 import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
@@ -40,13 +40,7 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
     );
 
     // Collect the _value column from every table in the response
-    const measurements = parseFluxCsv(responseText).flatMap((table) => {
-      const valueHeader = table.headers.find((header) => header.trim() === "_value");
-      if (valueHeader === undefined) return [];
-      return table.records
-        .map((record) => (record[valueHeader] || "").trim())
-        .filter((m) => m !== "");
-    });
+    const measurements = extractFluxColumn(responseText, "_value");
 
     logMcpDebug(`Found ${measurements.length} measurements`);
 
