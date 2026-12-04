@@ -1,4 +1,5 @@
 import { listAllPages } from "../utils/paginate.js";
+import { DEFAULT_TIMEOUT_MS } from "../utils/influxClient.js";
 import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: List Organizations
@@ -6,7 +7,7 @@ export async function listOrganizations(uri, extra) {
   try {
     const { items, truncated } = await listAllPages("/api/v2/orgs", "orgs", {
       signal: extra?.signal,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
     });
     logMcpDebug(`Found ${items.length} organizations${truncated ? " (truncated at the page cap)" : ""}`);
 

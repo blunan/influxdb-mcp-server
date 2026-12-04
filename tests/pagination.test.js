@@ -8,6 +8,7 @@ const makeItems = (count, start = 0) => Array.from({ length: count }, (_, i) => 
 describe("Paginated orgs and buckets resources", () => {
   let listOrganizations;
   let listBuckets;
+  let listAllPages;
   let mockInfluxJson;
 
   beforeAll(async () => {
@@ -23,7 +24,7 @@ describe("Paginated orgs and buckets resources", () => {
       INFLUXDB_TOKEN: "test-token",
       DEFAULT_ORG: "test-org",
       DEFAULT_BUCKET: undefined,
-      MAX_RESPONSE_BYTES: 10 * 1024 * 1024,
+      MAX_RESPONSE_BYTES: 1024 * 1024,
       READ_ONLY: false,
       ENABLE_QUERY_RESOURCE: false,
       validateEnvironment: () => {},
@@ -31,6 +32,7 @@ describe("Paginated orgs and buckets resources", () => {
 
     ({ listOrganizations } = await import("../src/handlers/organizationsHandler.js"));
     ({ listBuckets } = await import("../src/handlers/bucketsHandler.js"));
+    ({ listAllPages } = await import("../src/utils/paginate.js"));
     ({ influxJson: mockInfluxJson } = await import("../src/utils/influxClient.js"));
   });
 
@@ -63,7 +65,7 @@ describe("Paginated orgs and buckets resources", () => {
       ]);
     });
 
-    test("forwards the signal and a timeout on every page", async () => {
+    test("forwards the signal and the remaining budget of the listing on every page", async () => {
       const signal = new AbortController().signal;
       mockInfluxJson
         .mockResolvedValueOnce({ [key]: makeItems(100) })
@@ -74,7 +76,8 @@ describe("Paginated orgs and buckets resources", () => {
       expect(mockInfluxJson).toHaveBeenCalledTimes(2);
       for (const [, options, timeoutMs] of mockInfluxJson.mock.calls) {
         expect(options.signal).toBe(signal);
-        expect(timeoutMs).toBe(5000);
+        expect(timeoutMs).toBeGreaterThan(0);
+        expect(timeoutMs).toBeLessThanOrEqual(10000);
       }
     });
 
@@ -86,7 +89,7 @@ describe("Paginated orgs and buckets resources", () => {
 
       // 100 full pages plus the probe, which here also finds an item
       expect(mockInfluxJson).toHaveBeenCalledTimes(101);
-      expect(mockInfluxJson).toHaveBeenLastCalledWith(`/api/v2/${key}?limit=1&offset=10000`, expect.anything(), 5000);
+      expect(mockInfluxJson).toHaveBeenLastCalledWith(`/api/v2/${key}?limit=1&offset=10000`, expect.anything(), expect.any(Number));
       expect(body[key]).toHaveLength(10000);
       expect(body.truncated).toBe(true);
     });
@@ -102,7 +105,7 @@ describe("Paginated orgs and buckets resources", () => {
       expect(body[key]).toHaveLength(10000);
       expect(body).not.toHaveProperty("truncated");
       expect(mockInfluxJson).toHaveBeenCalledTimes(101);
-      expect(mockInfluxJson).toHaveBeenLastCalledWith(`/api/v2/${key}?limit=1&offset=10000`, expect.anything(), 5000);
+      expect(mockInfluxJson).toHaveBeenLastCalledWith(`/api/v2/${key}?limit=1&offset=10000`, expect.anything(), expect.any(Number));
     });
 
     test("a listing of 10,001 items is truncated, and the probe gets the signal", async () => {
@@ -147,6 +150,63 @@ describe("Paginated orgs and buckets resources", () => {
       const result = await handler()(new URL(uri), {});
 
       expect(JSON.parse(result.contents[0].text)).toEqual({ [key]: [] });
+    });
+  });
+
+  describe("bounds on a whole listing", () => {
+    const bigItems = (count) => Array.from({ length: count }, (_, i) => ({ id: `id${i}`, pad: "x".repeat(5000) }));
+
+    test("fails once the pages kept pass INFLUXDB_MAX_RESPONSE_BYTES", async () => {
+      // About 500 kB a page against the 1 MiB mock cap: the third page tips it over
+      mockInfluxJson.mockResolvedValue({ buckets: bigItems(100) });
+
+      await expect(listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 10000 })).rejects.toThrow(
+        "InfluxDB listing exceeded 1048576 bytes",
+      );
+      expect(mockInfluxJson).toHaveBeenCalledTimes(3);
+    });
+
+    test("passes when the pages stay under the cap", async () => {
+      mockInfluxJson
+        .mockResolvedValueOnce({ buckets: bigItems(100) })
+        .mockResolvedValueOnce({ buckets: bigItems(10) });
+
+      const { items, truncated } = await listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 10000 });
+
+      expect(items).toHaveLength(110);
+      expect(truncated).toBe(false);
+    });
+
+    test("one deadline covers the whole listing, and each request gets what is left", async () => {
+      mockInfluxJson.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return { buckets: makeItems(100) };
+      });
+
+      await expect(listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 150 })).rejects.toThrow(
+        "InfluxDB listing timed out after 150ms",
+      );
+
+      const timeouts = mockInfluxJson.mock.calls.map(([, , timeoutMs]) => timeoutMs);
+      expect(timeouts[0]).toBeLessThanOrEqual(150);
+      for (let i = 1; i < timeouts.length; i++) expect(timeouts[i]).toBeLessThan(timeouts[i - 1]);
+      expect(Math.min(...timeouts)).toBeGreaterThan(0);
+      // No request is sent once the budget is spent
+      const sent = mockInfluxJson.mock.calls.length;
+      expect(sent).toBeLessThanOrEqual(3);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(mockInfluxJson).toHaveBeenCalledTimes(sent);
+    });
+
+    test("a huge page that ignores the limit is returned whole after one request", async () => {
+      // 200,000 arguments would overflow items.push(...batch)
+      const batch = new Array(200000).fill(0);
+      mockInfluxJson.mockResolvedValue({ buckets: batch });
+
+      const { items } = await listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 10000 });
+
+      expect(items).toHaveLength(200000);
+      expect(mockInfluxJson).toHaveBeenCalledTimes(1);
     });
   });
 });
