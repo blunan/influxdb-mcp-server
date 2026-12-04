@@ -10,7 +10,7 @@ startCommand:
     properties:
       influxdbToken:
         type: string
-        description: Authentication token for the InfluxDB API
+        description: Authentication token for the InfluxDB API (a secret)
       influxdbUrl:
         type: string
         default: http://localhost:8086
@@ -21,10 +21,20 @@ startCommand:
       influxdbBucket:
         type: string
         description: Default bucket name for write-data
+      influxdbReadOnly:
+        type: boolean
+        description: Register only the query-data tool (sets INFLUXDB_READ_ONLY)
   commandFunction:
     # A JS function that produces the CLI command based on the given config to start the MCP on stdio.
     |-
-    (config) => ({ command: 'node', args: ['src/index.js'], env: { INFLUXDB_TOKEN: config.influxdbToken, INFLUXDB_URL: config.influxdbUrl, INFLUXDB_ORG: config.influxdbOrg, INFLUXDB_BUCKET: config.influxdbBucket } })
+    (config) => {
+      const env = { INFLUXDB_TOKEN: config.influxdbToken };
+      if (config.influxdbUrl) env.INFLUXDB_URL = config.influxdbUrl;
+      if (config.influxdbOrg) env.INFLUXDB_ORG = config.influxdbOrg;
+      if (config.influxdbBucket) env.INFLUXDB_BUCKET = config.influxdbBucket;
+      if (typeof config.influxdbReadOnly === 'boolean') env.INFLUXDB_READ_ONLY = String(config.influxdbReadOnly);
+      return { command: 'node', args: ['src/index.js'], env };
+    }
   exampleConfig:
     influxdbToken: example-token
     influxdbUrl: http://localhost:8086
