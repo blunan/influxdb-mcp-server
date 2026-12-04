@@ -47,7 +47,7 @@ export async function writeData({ org: orgParam, bucket: bucketParam, data, prec
     };
   } catch (error) {
     if (extra?.signal?.aborted) {
-      // Not an error, but the points may already have been written, so keep a record
+      // Not an error, but the points may already have been written; visible with DEBUG=mcp:*
       logMcpDebug(`Write-data cancelled by the client: ${sanitizeForLog(error.message, 500)}`);
     } else {
       console.error(`Write-data tool error: ${sanitizeForLog(error.message, 500)}`);

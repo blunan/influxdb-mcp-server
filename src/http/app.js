@@ -248,6 +248,7 @@ export function createHttpApp({
       console.error(
         `Unhandled HTTP error (${sanitizeForLog(error.type ?? error.name)}): ${sanitizeForLog(error.message, 500)}`,
       );
+      logMcpDebug(`Unhandled HTTP error stack: ${sanitizeForLog(error.stack, 2000)}`);
       jsonRpcError(res, error.status || 500, -32603, "Internal server error");
     }
   });

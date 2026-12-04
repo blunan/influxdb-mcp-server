@@ -219,8 +219,9 @@ describe("influxRequest timeouts and limits", () => {
         await expect(influxRequest("/cancel/never", { signal: controller.signal }, 2000)).rejects.toThrow(
           "InfluxDB request cancelled",
         );
-        // A request sent by the call above would reach the upstream before this
-        // probe does, so once the probe has arrived its absence is established
+        // A request sent by the call above would almost certainly reach the
+        // upstream before this probe does. Code that sent it and ignored the
+        // signal would also time out above instead of rejecting as cancelled
         const probeArrived = waitForEvent(upstream, "received /cancel/probe", "the probe to reach the upstream");
         const probeController = new AbortController();
         const probe = influxRequest("/cancel/probe", { signal: probeController.signal }, 30000).catch((error) => error);
