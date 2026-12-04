@@ -228,6 +228,143 @@ describe("HTTP transport hardening", () => {
     });
   });
 
+  describe("CORS", () => {
+    const ORIGIN = "https://app.example.com";
+    const TOKEN = "s3cret-token";
+    let port;
+
+    beforeAll(async () => {
+      port = await listen({
+        allowedOrigins: [ORIGIN],
+        authToken: TOKEN,
+        allowedHosts: ["localhost", "127.0.0.1", "[::1]"],
+      });
+    });
+
+    const preflight = (requestMethod, headers = {}) =>
+      request(port, {
+        method: "OPTIONS",
+        headers: {
+          Origin: ORIGIN,
+          "Access-Control-Request-Method": requestMethod,
+          "Access-Control-Request-Headers": "authorization, mcp-protocol-version",
+          ...headers,
+        },
+      });
+
+    const expectCorsHeaders = (res) => {
+      expect(res.headers["access-control-allow-origin"]).toBe(ORIGIN);
+      expect(res.headers.vary).toMatch(/(^|,\s*)Origin(,|$)/);
+      expect(res.headers["access-control-expose-headers"]).toBe("WWW-Authenticate, Mcp-Session-Id");
+      expect(res.headers).not.toHaveProperty("access-control-allow-credentials");
+    };
+
+    test("answers a preflight from a listed origin before authentication", async () => {
+      const res = await preflight("POST");
+      expect(res.status).toBe(204);
+      expect(res.text).toBe("");
+      expectCorsHeaders(res);
+      expect(res.headers["access-control-allow-methods"]).toBe("GET, POST, DELETE");
+      expect(res.headers["access-control-allow-headers"]).toBe(
+        "Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID",
+      );
+      expect(res.headers["access-control-max-age"]).toBe("600");
+    });
+
+    test("never answers with a wildcard origin", async () => {
+      for (const res of [await preflight("POST"), await request(port, { method: "GET", headers: { Origin: ORIGIN } })]) {
+        expect(res.headers["access-control-allow-origin"]).not.toBe("*");
+      }
+    });
+
+    test("matches the Origin case-insensitively and answers with the configured spelling", async () => {
+      const res = await preflight("POST", { Origin: "https://APP.example.com" });
+      expect(res.status).toBe(204);
+      expect(res.headers["access-control-allow-origin"]).toBe(ORIGIN);
+    });
+
+    test("rejects a preflight from an unlisted origin", async () => {
+      const res = await preflight("POST", { Origin: "https://evil.example" });
+      expect(res.status).toBe(403);
+      expect(res.headers).not.toHaveProperty("access-control-allow-origin");
+      expect(res.headers).not.toHaveProperty("access-control-allow-methods");
+    });
+
+    test("rejects a preflight with an unlisted Host", async () => {
+      const res = await preflight("POST", { Host: `attacker.example:${port}` });
+      expect(res.status).toBe(403);
+      expect(res.headers).not.toHaveProperty("access-control-allow-origin");
+    });
+
+    test("lets the SDK client's GET through the preflight and answers it with 405", async () => {
+      const pre = await preflight("GET");
+      expect(pre.status).toBe(204);
+      expect(pre.headers["access-control-allow-methods"]).toContain("GET");
+
+      const res = await request(port, {
+        method: "GET",
+        headers: { Origin: ORIGIN, Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(405);
+      expectCorsHeaders(res);
+    });
+
+    test("allows DELETE in the preflight", async () => {
+      const res = await preflight("DELETE");
+      expect(res.status).toBe(204);
+      expect(res.headers["access-control-allow-methods"]).toContain("DELETE");
+    });
+
+    test("adds CORS headers to a POST from a listed origin", async () => {
+      const res = await request(port, {
+        body: INITIALIZE,
+        headers: { Origin: ORIGIN, Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(200);
+      expectCorsHeaders(res);
+    });
+
+    test("adds CORS headers to a 401 so the browser can read it", async () => {
+      const res = await request(port, { body: INITIALIZE, headers: { Origin: ORIGIN } });
+      expect(res.status).toBe(401);
+      expect(res.headers["www-authenticate"]).toContain("Bearer");
+      expectCorsHeaders(res);
+    });
+
+    test("adds CORS headers to errors from the body parser", async () => {
+      const res = await request(port, {
+        body: "{not json",
+        headers: { Origin: ORIGIN, Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(400);
+      expectCorsHeaders(res);
+    });
+
+    test("sends no CORS headers without an Origin", async () => {
+      for (const res of [
+        await request(port, { body: INITIALIZE, headers: { Authorization: `Bearer ${TOKEN}` } }),
+        await request(port, { body: INITIALIZE }),
+        await request(port, { method: "GET" }),
+      ]) {
+        expect(Object.keys(res.headers).filter((name) => name.startsWith("access-control-"))).toEqual([]);
+      }
+    });
+
+    test("requires authentication for an OPTIONS request that is no preflight", async () => {
+      const res = await request(port, { method: "OPTIONS" });
+      expect(res.status).toBe(401);
+    });
+
+    test("answers preflights for /mcp only", async () => {
+      const res = await request(port, {
+        method: "OPTIONS",
+        path: "/elsewhere",
+        headers: { Origin: ORIGIN, Authorization: `Bearer ${TOKEN}` },
+      });
+      expect(res.status).toBe(404);
+    });
+  });
+
   describe("concurrency limit", () => {
     let port;
     let held;
