@@ -14,7 +14,6 @@ export async function createOrg({ name, description }, extra) {
       signal: extra?.signal,
     });
 
-
     return {
       content: [{
         type: "text",

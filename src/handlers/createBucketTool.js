@@ -22,7 +22,6 @@ export async function createBucket({ name, orgID, retentionPeriodSeconds }, extr
       signal: extra?.signal,
     });
 
-
     return {
       content: [{
         type: "text",

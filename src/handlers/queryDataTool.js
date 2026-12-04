@@ -23,7 +23,6 @@ export async function queryData({ org: orgParam, query }, extra) {
       QUERY_TIMEOUT_MS,
     );
 
-
     return {
       content: [{
         type: "text",
