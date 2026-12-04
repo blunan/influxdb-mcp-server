@@ -69,28 +69,40 @@ The server offers these prompt templates:
 
 The server requires these environment variables:
 
-- `INFLUXDB_TOKEN` (required): Authentication token for the InfluxDB API. Alternatively set `INFLUXDB_TOKEN_FILE` to a file containing it (e.g. a Docker or Kubernetes secret); setting both is an error
+- `INFLUXDB_TOKEN` (required): Authentication token for the InfluxDB API. Alternatively set `INFLUXDB_TOKEN_FILE` to a file containing it (e.g. a Docker or Kubernetes secret); setting both is an error. See [Secrets](#secrets) for how blank values and files are handled
 - `INFLUXDB_URL` (optional): `http://` or `https://` URL of the InfluxDB instance (defaults to `http://localhost:8086`). It must not contain credentials, a query string or a fragment; a path prefix is allowed. The server warns when it would send the token over plain `http://` to a non-loopback host
 - `INFLUXDB_ORG` (optional): Default organization name for certain operations. When set, `org` becomes optional on the `write-data` and `query-data` tools
 - `INFLUXDB_BUCKET` (optional): Default bucket name. When set, `bucket` becomes optional on the `write-data` tool
 - `INFLUXDB_READ_ONLY` (optional): Set to `true` to register only the `query-data` tool (no `write-data`, `create-bucket` or `create-org`). Flux can still write with `to()`, so pair it with a read-only token
 - `INFLUXDB_ENABLE_QUERY_RESOURCE` (optional): Set to `true` to register the `influxdb://query/...` resource. The server warns at startup when this is combined with `INFLUXDB_READ_ONLY=true`, because the resource runs arbitrary Flux
 - `INFLUXDB_MAX_RESPONSE_BYTES` (optional): Largest InfluxDB response the server will buffer, in bytes (defaults to 10485760, i.e. 10 MiB). Larger query results fail with an error instead of exhausting memory
-- `DEBUG` (optional): Set to `mcp:*` to log every MCP message to stderr. This includes query text and written data, so leave it off in production
+- `DEBUG` (optional): Set to `mcp:*` to log every MCP message to stderr, plus per-call lines naming orgs, buckets and queries. This includes query text and written data, so leave it off in production
 
 Boolean settings accept only `true` or `false`; any other value stops the server so a typo cannot silently leave a protection off.
 
 The following variables apply only to the Streamable HTTP transport (see [HTTP transport security](#http-transport-security)):
 
 - `MCP_HTTP_HOST` (optional): Interface to listen on (defaults to `127.0.0.1`; same as `--host`)
-- `MCP_AUTH_TOKEN` (optional): When set, every request must send `Authorization: Bearer <token>`. Must be at least 32 characters (e.g. `openssl rand -hex 32`). Required to listen on a non-loopback interface. `MCP_AUTH_TOKEN_FILE` reads it from a file instead
-- `MCP_ALLOWED_HOSTS` (optional): Comma-separated hostnames (ports are ignored) accepted in the `Host` header. Defaults to `localhost,127.0.0.1,[::1]` plus the bind address on loopback; unset means no `Host` check on other interfaces. Required for unauthenticated non-loopback servers
-- `MCP_ALLOWED_ORIGINS` (optional): Comma-separated browser origins (e.g. `https://app.example.com`) allowed to call the server. Requests carrying any other `Origin` header are rejected; native MCP clients send none. Defaults to none
+- `MCP_AUTH_TOKEN` (optional): When set, every request must send `Authorization: Bearer <token>`. Must be at least 32 characters (e.g. `openssl rand -hex 32`). Required to listen on a non-loopback interface. `MCP_AUTH_TOKEN_FILE` reads it from a file instead (see [Secrets](#secrets))
+- `MCP_ALLOWED_HOSTS` (optional): Comma-separated hostnames accepted in the `Host` header; a port is allowed and ignored. Entries are canonicalized at startup with the WHATWG URL parser (IPv6 is bracketed and compressed, so `[2001:0db8::1]` becomes `[2001:db8::1]`), and a `Host` header with a non-canonical IPv6 address gets `400`. An entry with a scheme, credentials, path, query or fragment stops startup. Defaults to `localhost,127.0.0.1,[::1]` plus the bind address on loopback; unset means no `Host` check on other interfaces. Required for unauthenticated non-loopback servers
+- `MCP_ALLOWED_ORIGINS` (optional): Comma-separated browser origins (e.g. `https://app.example.com`) allowed to call the server. Requests carrying any other `Origin` header are rejected; native MCP clients send none. Listed origins also get CORS headers so browser clients such as MCP Inspector in direct mode work (see [CORS](#cors)). Defaults to none
 - `MCP_HTTP_ALLOW_UNAUTHENTICATED` (optional): Set to `true` to listen on a non-loopback interface without `MCP_AUTH_TOKEN`, e.g. behind a reverse proxy that authenticates for you. `MCP_ALLOWED_HOSTS` must then be set
 - `MCP_HTTP_MAX_CONCURRENT` (optional): Maximum requests handled at once (defaults to 32); further requests get `503` with `Retry-After`
-- `MCP_HTTP_BODY_LIMIT` (optional): Maximum request body size (defaults to `4mb`; accepts `b`, `kb` or `mb` suffixes). Raise it for very large `write-data` batches
+- `MCP_HTTP_BODY_LIMIT` (optional): Maximum request body size (defaults to `4mb`; accepts `b`, `kb` or `mb` suffixes; zero is rejected). Raise it for very large `write-data` batches
 
-Requests to InfluxDB time out after 10 seconds (60 seconds for queries, 30 seconds for writes), including the time spent reading the response. Redirects from InfluxDB are refused so the token is never sent elsewhere.
+Requests to InfluxDB time out after 10 seconds (60 seconds for queries, 30 seconds for writes), including the time spent reading the response. Redirects from InfluxDB are refused so the token is never sent elsewhere. When the HTTP client disconnects, or a stdio client sends `notifications/cancelled`, the in-flight InfluxDB request is aborted too. A cancelled request is not logged as an error.
+
+### Secrets
+
+Applies to `INFLUXDB_TOKEN(_FILE)` and `MCP_AUTH_TOKEN(_FILE)`:
+
+- An empty variable counts as unset, so Compose's `${VAR:-}` works.
+- A whitespace-only value stops startup (`<NAME> contains only whitespace. Set a value, or unset it.`). This prevents a blank `MCP_AUTH_TOKEN` from silently disabling authentication.
+- A `*_FILE` target must be a regular file of at most 64 KiB and must not be empty after trimming. Symlinks are followed, so Kubernetes `..data` mounts work. Otherwise startup stops with `<NAME>_FILE is empty.`, `<NAME>_FILE must be a regular file.` or `<NAME>_FILE is larger than 64 KiB.` The regular-file check means `/dev/null` and process substitution (`*_FILE=<(cmd)`) no longer work, and it runs before opening so a FIFO cannot block startup.
+
+### Logging
+
+Per-call lines that name orgs, buckets or queries (write-data, create-bucket, measurements and the query resource) are debug-only (`DEBUG=mcp:*`). Handler, InfluxDB-client and unhandled HTTP error logs are sanitized to one line of printable ASCII, so client or upstream text cannot forge log lines.
 
 ## Installation
 
@@ -160,9 +172,11 @@ Anyone who can reach the HTTP endpoint can read and write InfluxDB with the serv
 
 - It listens on `127.0.0.1` only.
 - On loopback it rejects requests whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]`, which blocks [DNS rebinding](https://en.wikipedia.org/wiki/DNS_rebinding) attacks from websites open in your browser.
-- It rejects requests from browser origins not listed in `MCP_ALLOWED_ORIGINS`.
+- It rejects requests from browser origins not listed in `MCP_ALLOWED_ORIGINS` (`403`, without CORS headers).
 - It refuses to listen on any other interface unless `MCP_AUTH_TOKEN` (at least 32 characters) is set, or `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` together with `MCP_ALLOWED_HOSTS`.
 - It caps concurrent requests and logs one line per request to stderr (status, client address, JSON-RPC method and tool name; never arguments or headers).
+- It bounds how long a client may take to send a request: `408` if the headers take over 10 s or the whole request over 30 s (Node checks every 2 s, so the response can be up to about 2 s late). This covers only receiving the request, so queries running after the body has arrived are unaffected (60 s query timeout). The concurrency slot is released when the client disconnects.
+- Only `POST /mcp` takes a concurrency slot and parses a body. `GET` and `DELETE /mcp` return `405` with `Allow: POST` (the server is stateless). Every other path or method returns a JSON-RPC `404` (`{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not found"},"id":null}`). Authentication runs before routing.
 
 To expose the server on your network, or from a container, require a bearer token:
 
@@ -173,6 +187,15 @@ INFLUXDB_TOKEN_FILE=/run/secrets/influxdb_token MCP_AUTH_TOKEN_FILE=/run/secrets
 ```
 
 Clients then send `Authorization: Bearer <MCP_AUTH_TOKEN>` with each request. Set `MCP_ALLOWED_HOSTS` to the hostnames clients use to reach the server for additional DNS rebinding protection. Prefer terminating TLS in front of the server when it is reachable beyond your machine.
+
+#### CORS
+
+CORS is active only when `MCP_ALLOWED_ORIGINS` is non-empty. Order of checks: access log, security headers, Host validation, Origin validation, CORS headers, `OPTIONS /mcp` preflight, bearer authentication, routes.
+
+- An unlisted origin gets `403` with no CORS headers.
+- Every response to a listed origin, errors included, carries `Access-Control-Allow-Origin: <that origin>`, `Vary: Origin` and `Access-Control-Expose-Headers: WWW-Authenticate, Mcp-Session-Id`. It never sends `*` or `Access-Control-Allow-Credentials`.
+- `OPTIONS /mcp` with an `Origin` header is answered `204` before bearer authentication, because browsers send preflights without credentials. It returns `Access-Control-Allow-Methods: GET, POST, DELETE` (the SDK client sends `GET /mcp` after initialize and expects the `405`), `Access-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID` and `Access-Control-Max-Age: 600`. An `OPTIONS` without `Origin` is not a preflight.
+- Without `MCP_AUTH_TOKEN`, any script on a listed origin can use the InfluxDB token through this server, so startup warns: `MCP_ALLOWED_ORIGINS is set without MCP_AUTH_TOKEN: ...`. Set `MCP_AUTH_TOKEN` when listing origins.
 
 ### Docker
 
@@ -205,6 +228,14 @@ The server acts with its InfluxDB token on behalf of whatever drives it: the MCP
 - **Secrets on disk and in config.** Prefer `*_FILE` variables or `--env-file` to inline tokens, restrict permissions on `claude_desktop_config.json`, and pin the package version you run (e.g. `npx influxdb-mcp-server@0.5.0`).
 
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## Upgrading to 0.6.0
+
+0.6.0 rejects configuration that was previously accepted or silently ignored:
+
+- Blank or whitespace-only `INFLUXDB_TOKEN` and `MCP_AUTH_TOKEN` values, and `*_FILE` targets that are empty, not regular files or larger than 64 KiB, stop startup.
+- `MCP_HTTP_BODY_LIMIT=0` (also `0kb` and so on) is rejected.
+- Invalid `MCP_ALLOWED_HOSTS` entries (scheme, credentials, path, query or fragment) are rejected.
 
 ## Upgrading to 0.5.0
 
@@ -274,12 +305,12 @@ The server code is organized into a modular structure:
     - `http.js` - HTTP transport options and safety checks
     - `secrets.js` - Reading secrets from variables or `*_FILE` paths
   - `http/` - Streamable HTTP transport
-    - `app.js` - Express app (Host and Origin validation, bearer auth, body and concurrency limits, access log)
+    - `app.js` - Express app and `createHttpServer` (Host and Origin validation, CORS, bearer auth, body and concurrency limits, request timeouts, access log)
   - `utils/` - Utility functions
-    - `influxClient.js` - InfluxDB API client with request timeouts and response size limits
+    - `influxClient.js` - InfluxDB API client (`influxRequest` returns the body text, `influxJson` parses it) with request timeouts, response size limits and cancellation
     - `csv.js` - Flux CSV response parser
     - `flux.js` - Flux string escaping and URI parameter decoding
-    - `loggerConfig.js` - Console logger configuration and `DEBUG` tracing
+    - `loggerConfig.js` - Console logger configuration, `DEBUG` tracing and `sanitizeForLog`
     - `traceTransport.js` - MCP message tracing for `DEBUG=mcp:*`
   - `handlers/` - Resource and tool handlers
     - `organizationsHandler.js` - Organizations listing
