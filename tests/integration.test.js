@@ -225,6 +225,19 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     expect(bucket).toMatchObject({ name, orgID, retentionRules: RETENTION_RULES });
   });
 
+  test("should create a new organization using MCP client create-org tool", async () => {
+    const name = uniqueName("org-mcp");
+    const description = "Created through the create-org tool";
+
+    const text = await callTool("create-org", { name, description });
+    expect(text).toMatch(/^Organization created successfully:/);
+    expect(text).toContain(`Name: ${name}`);
+    expect(text).toContain(`Description: ${description}`);
+
+    // Check the organization the tool reported; deleteRunResources removes it in afterAll
+    expect(await getJson(`/api/v2/orgs/${createdId(text)}`)).toMatchObject({ name, description });
+  });
+
   test("should query data using Flux resource", async () => {
     const flux = measurementFlux(INFLUXDB_BUCKET, "cpu_usage");
     const uri = `influxdb://query/${encodeURIComponent(INFLUXDB_ORG)}/${encodeURIComponent(flux)}`;
