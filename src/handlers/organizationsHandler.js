@@ -1,16 +1,17 @@
-import { influxJson } from "../utils/influxClient.js";
+import { listAllPages } from "../utils/paginate.js";
 import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: List Organizations
 export async function listOrganizations(uri, extra) {
   try {
-    const data = await influxJson("/api/v2/orgs", { signal: extra?.signal }, 5000);
-    logMcpDebug(`Found ${data.orgs?.length || 0} organizations`);
+    const { items, truncated } = await listAllPages("/api/v2/orgs", "orgs", {
+      signal: extra?.signal,
+      timeoutMs: 5000,
+    });
+    logMcpDebug(`Found ${items.length} organizations${truncated ? " (truncated at the page cap)" : ""}`);
 
-    // Return an empty list when there are none, otherwise the API response
-    const text = !data.orgs || data.orgs.length === 0
-      ? JSON.stringify({ orgs: [] })
-      : JSON.stringify(data);
+    // The truncated flag is only present when the page cap cut the list short
+    const text = JSON.stringify(truncated ? { orgs: items, truncated } : { orgs: items });
 
     return {
       contents: [{
