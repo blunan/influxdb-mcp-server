@@ -251,11 +251,13 @@ Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 - `MCP_HTTP_BODY_LIMIT=0` (also `0kb` and so on) is rejected.
 - Invalid `MCP_ALLOWED_HOSTS` entries (scheme, credentials, path, query or fragment) are rejected.
 
-It also changes responses and shutdown:
+It also changes responses, HTTP handling, shutdown and the Docker image:
 
-- The `influxdb://orgs` and `influxdb://buckets` lists are now read in pages of 100, up to 10,000 items (previously one request, which InfluxDB caps at 20 by default). They have no `links` property and include `"truncated": true` when capped.
+- The `influxdb://orgs` and `influxdb://buckets` lists are now read in pages of 100, up to 10,000 items (previously one request, which InfluxDB caps at 20 by default). A whole listing may hold at most `INFLUXDB_MAX_RESPONSE_BYTES` of items and take at most 10 seconds; past either bound the read fails with an error. They have no `links` property and include `"truncated": true` when capped.
 - A quoted leading `#` in the first CSV column is now data, not an annotation row.
+- Over HTTP, a client that takes more than 10 s to send its headers, or 30 s to send the whole request, gets `408`.
 - HTTP shutdown on `SIGINT` or `SIGTERM` now drains in-flight requests for up to 8 seconds.
+- The Docker image is built on `node:26-trixie-slim` (Debian) instead of `node:26-alpine`, and no longer contains npm, npx or corepack. It still runs as UID 1000 (see [Docker](#docker)).
 
 ## Upgrading to 0.5.0
 
