@@ -244,7 +244,10 @@ export function createHttpApp({
     } else if (error.type === "entity.parse.failed") {
       jsonRpcError(res, 400, -32700, "Parse error");
     } else {
-      console.error("Unhandled HTTP error:", error);
+      // The message can quote client headers (e.g. an unsupported charset)
+      console.error(
+        `Unhandled HTTP error (${sanitizeForLog(error.type ?? error.name)}): ${sanitizeForLog(error.message, 500)}`,
+      );
       jsonRpcError(res, error.status || 500, -32603, "Internal server error");
     }
   });
