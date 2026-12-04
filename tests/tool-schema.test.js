@@ -128,8 +128,12 @@ describe("Disabled capabilities are refused at runtime", () => {
       client.callTool({ name, arguments: args }, undefined, REQUEST_OPTIONS),
     );
 
+    // The SDK words the message; pin the code, the tool name and "not found" at the end
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     expect(result).toEqual({
-      content: [{ type: "text", text: `MCP error -32602: Tool ${name} not found` }],
+      content: [
+        { type: "text", text: expect.stringMatching(new RegExp(`${ErrorCode.InvalidParams}: Tool ${escapedName} not found$`)) },
+      ],
       isError: true,
     });
   });
@@ -151,7 +155,7 @@ describe("Disabled capabilities are refused at runtime", () => {
     await withClient(serverEnv({}), async (client) => {
       await expect(client.readResource({ uri }, REQUEST_OPTIONS)).rejects.toMatchObject({
         code: ErrorCode.InvalidParams,
-        message: `MCP error -32602: MCP error -32602: Resource ${uri} not found`,
+        message: expect.stringContaining(`Resource ${uri} not found`),
       });
     });
   });
