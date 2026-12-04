@@ -38,7 +38,9 @@ export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }, extr
       }],
     };
   } catch (error) {
-    console.error(`Error in query resource: ${sanitizeForLog(error.message, 500)}`);
+    if (!extra?.signal?.aborted) {
+      console.error(`Error in query resource: ${sanitizeForLog(error.message, 500)}`);
+    }
     return {
       contents: [{
         uri: uri.href,

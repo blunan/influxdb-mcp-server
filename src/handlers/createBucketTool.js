@@ -30,7 +30,9 @@ export async function createBucket({ name, orgID, retentionPeriodSeconds }, extr
       }],
     };
   } catch (error) {
-    console.error(`Create-bucket tool error: ${sanitizeForLog(error.message, 500)}`);
+    if (!extra?.signal?.aborted) {
+      console.error(`Create-bucket tool error: ${sanitizeForLog(error.message, 500)}`);
+    }
     return {
       content: [{
         type: "text",
