@@ -22,6 +22,8 @@ jobs:
     # not secret: the runner accepts no inbound connections.
     services:
       influxdb:
+        # Dependabot does not update service images: bump this digest by hand
+        # together with the one in docker-compose.test.yml.
         image: influxdb:2.7@sha256:b8d940ca9376f85118260f5b6bd236b8a00b1749c3350c5578d4cde8e27f31f2
         ports:
           - 127.0.0.1:8086:8086
