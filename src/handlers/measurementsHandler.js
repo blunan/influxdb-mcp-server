@@ -28,7 +28,7 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
       type: "flux",
     });
 
-    const response = await influxRequest(
+    const responseText = await influxRequest(
       "/api/v2/query?org=" + encodeURIComponent(DEFAULT_ORG),
       {
         method: "POST",
@@ -37,7 +37,6 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
       QUERY_TIMEOUT_MS,
     );
 
-    const responseText = await response.text();
 
     // Collect the _value column from every table in the response
     const measurements = parseFluxCsv(responseText).flatMap((table) => {

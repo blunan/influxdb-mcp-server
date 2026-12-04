@@ -9,7 +9,7 @@ export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }) {
     const decodedQuery = decodeUriParam("fluxQuery", fluxQuery);
     console.log(`Query resource for org: ${orgName}, query length: ${decodedQuery.length}`);
 
-    const response = await influxRequest(
+    const responseText = await influxRequest(
       `/api/v2/query?org=${encodeURIComponent(orgName)}`,
       {
         method: "POST",
@@ -18,7 +18,6 @@ export async function executeQuery(uri, { orgName: rawOrgName, fluxQuery }) {
       QUERY_TIMEOUT_MS,
     );
 
-    const responseText = await response.text();
     const tables = parseFluxCsv(responseText);
 
     // Tables can have different columns; report the union in first-seen order
