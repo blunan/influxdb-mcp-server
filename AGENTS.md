@@ -126,6 +126,6 @@
 - Do not disable security controls to bypass errors.
 - Test code and npm dependencies must not use the Docker API, and tests must never kill or remove resources they did not create.
 - Pin CI actions to commit SHAs and container images to digests; do not add scheduled workflows.
-- Dependabot (`.github/dependabot.yml`, weekly, 7-day cooldown) maintains the pins for npm, GitHub Actions (SHA pins with version comments), the Dockerfile base image and `docker-compose.test.yml`. Two pins are bumped by hand, keeping a 7-day cooldown: the `influxdb` service image digest in `.github/workflows/integration-tests.yml` (together with `docker-compose.test.yml`) and the Trivy `version` input in `.github/workflows/container.yml` (currently v0.76.2).
+- Dependabot (`.github/dependabot.yml`, weekly, 7-day cooldown) maintains the pins for npm, GitHub Actions (SHA pins with version comments), the Dockerfile base image and `docker-compose.test.yml`. Two pins are bumped by hand, keeping a 7-day cooldown: the `influxdb` service image digest in `.github/workflows/integration-tests.yml` (together with `docker-compose.test.yml`) and the Trivy `version` input in `.github/workflows/container.yml`. Its pin lives only in that file.
 - `.dockerignore` is an allowlist (`package.json`, `package-lock.json`, `src/`); allow-list any new file the image needs.
 - Every CI job has `timeout-minutes`. Pull requests cancel superseded runs; every push to main runs.

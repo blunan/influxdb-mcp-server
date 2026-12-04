@@ -114,7 +114,7 @@ To install InfluxDB MCP Server for Claude Desktop automatically via [Smithery](h
 npx -y @smithery/cli install @idoru/influxdb-mcp-server --client claude
 ```
 
-The optional `influxdbReadOnly` option sets `INFLUXDB_READ_ONLY`. Only options you set are passed to the server, and a value other than `true` or `false` stops startup.
+The optional `influxdbReadOnly` option sets `INFLUXDB_READ_ONLY`. Only options you set are passed to the server, and any non-empty value other than `true` or `false` stops startup.
 
 ### Option 1: Run with npx (recommended)
 

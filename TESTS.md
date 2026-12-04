@@ -65,7 +65,7 @@ Without these variables the suites are skipped. Set `REQUIRE_INFLUX_TESTS=1` (as
 ## CI and audit
 
 - `npm audit signatures` and `npm audit --audit-level=moderate` run in CI and cover dev dependencies too.
-- The Container workflow (`container.yml`) builds the image and scans it with Trivy (CRITICAL,HIGH, `ignore-unfixed`); findings fail the job. About 50 unfixed Debian High findings in the base image are not reported. The Trivy `version` input (currently v0.76.2) is bumped by hand.
+- The Container workflow (`container.yml`) builds the image and scans it with Trivy (CRITICAL,HIGH, `ignore-unfixed`); findings fail the job. Findings without a Debian fix are not reported. The Trivy `version` input in `container.yml` is bumped by hand.
 - Every job has `timeout-minutes`. Pull requests cancel superseded runs; every push to main runs.
 - Jest runs native ESM with no transform (`NODE_OPTIONS=--experimental-vm-modules`); there is no TypeScript toolchain.
 
