@@ -45,6 +45,12 @@ describe("influxRequest timeouts and limits", () => {
         res.writeHead(200, { "Content-Type": "application/json" }).end('{"ok":true}');
         return;
       }
+      if (req.url === "/split-utf8") {
+        // "é" (0xC3 0xA9) cut between two chunks
+        res.writeHead(200, { "Content-Type": "text/csv" });
+        res.write(Buffer.from([0x61, 0xc3]), () => res.end(Buffer.from([0xa9, 0x62])));
+        return;
+      }
       if (req.url === "/exact-limit") {
         res.writeHead(200, { "Content-Type": "text/csv" }).end("x".repeat(MAX_BYTES));
         return;
@@ -131,6 +137,10 @@ describe("influxRequest timeouts and limits", () => {
 
   test("reads bodies up to the size limit", async () => {
     await expect(influxRequest("/exact-limit", {}, 2000)).resolves.toHaveLength(MAX_BYTES);
+  });
+
+  test("decodes a multi-byte character split across chunks", async () => {
+    await expect(influxRequest("/split-utf8", {}, 2000)).resolves.toBe("a\u00e9b");
   });
 
   test("rejects bodies whose Content-Length exceeds the limit", async () => {

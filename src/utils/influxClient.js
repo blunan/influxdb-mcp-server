@@ -23,19 +23,20 @@ async function readLimitedText(response, maxBytes, { truncate = false } = {}) {
   }
   if (!response.body) return "";
 
-  const decoder = new TextDecoder();
-  let text = "";
+  // Collect the chunks and decode once: no per-chunk strings, and a multi-byte
+  // character split across chunks needs no streaming decoder state
+  const chunks = [];
   let total = 0;
   for await (const chunk of response.body) {
     if (total + chunk.length > maxBytes) {
       if (!truncate) throw new ResponseTooLargeError(maxBytes);
-      text += decoder.decode(chunk.subarray(0, maxBytes - total), { stream: true });
-      return `${text}${decoder.decode()} [truncated]`;
+      chunks.push(chunk.subarray(0, maxBytes - total));
+      return `${new TextDecoder().decode(Buffer.concat(chunks))} [truncated]`;
     }
     total += chunk.length;
-    text += decoder.decode(chunk, { stream: true });
+    chunks.push(chunk);
   }
-  return text + decoder.decode();
+  return new TextDecoder().decode(Buffer.concat(chunks, total));
 }
 
 // Describe a failure to reach InfluxDB without exposing its URL to clients
