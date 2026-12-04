@@ -37,17 +37,19 @@ npm run test:all
 
 These run with `npm test` and need neither Docker nor InfluxDB:
 
-- `tests/hardening.test.js` covers the Flux CSV parser, Flux string escaping, URI parameter decoding, HTTP configuration validation (token length, Origin and Host rules, concurrency), and the query/measurements resources against a mocked InfluxDB client
+- `tests/hardening.test.js` covers the Flux CSV parser (including a quoted leading `#` as data and `extractFluxColumn`), Flux string escaping, URI parameter decoding, HTTP configuration validation (token length, Origin and Host rules, concurrency), and the query/measurements resources against a mocked InfluxDB client
 - `tests/config.test.js` covers `INFLUXDB_URL` validation, blank and `*_FILE` secrets, `MCP_HTTP_BODY_LIMIT` and `MCP_ALLOWED_HOSTS` validation, and CLI startup checks
 - `tests/influx-client.test.js` checks InfluxDB request timeouts, cancellation, response size limits, redirect refusal and error reporting against a local misbehaving HTTP server
 - `tests/http-transport.test.js` runs the Streamable HTTP app in-process and checks Host and Origin validation, CORS and preflight, bearer authentication, slow-request timeouts, client disconnects, routing (405 and 404), body and concurrency limits, response headers, the access log, JSON-RPC error responses, concurrent stateless requests, and CLI startup/refusal behaviour
+- `tests/pagination.test.js` covers orgs and buckets paging, the 100-page cap and its probe, an oversized page, a failing second page and signal forwarding
+- `tests/shutdown.test.js` covers graceful HTTP shutdown: the in-flight request finishing, the keep-alive sweep, a second signal and grace expiry (this test takes about 8 s)
 - `tests/tool-schema.test.js` checks advertised tool schemas and annotations, read-only mode and the opt-in query resource
 - `tests/prompts.test.js` fetches both prompts through the server and checks their content
 - `tests/csv-parsing.test.js` covers Flux CSV edge cases in the measurements resource
 
 These run with `npm run test:integration` and need InfluxDB:
 
-- `tests/integration.test.js` runs the MCP server over stdio, through the SDK client and with raw JSON-RPC, and checks every tool and resource against the InfluxDB API, which it also exercises directly as a baseline
+- `tests/integration.test.js` runs the MCP server over stdio, through the SDK client and with raw JSON-RPC, and checks every tool and resource against the InfluxDB API (including a buckets listing of more than 20 buckets), which it also exercises directly as a baseline
 - `direct-tests/handlers.test.js` calls each resource and tool handler directly
 
 ## Test Environment
