@@ -10,8 +10,7 @@
   - `src/prompts/` stores reusable prompt templates.
   - `src/config/` contains environment, HTTP transport and secret-file configuration (`env.js`, `http.js` and `secrets.js`).
   - `src/utils/` contains shared utilities, including the InfluxDB client, `csv.js` (Flux CSV parser and `extractFluxColumn`), `paginate.js` (`listAllPages`, limit/offset paging), Flux escaping, and logging.
-- `tests/` contains Docker-free unit, configuration and HTTP transport tests, plus `integration.test.js`, which needs an InfluxDB instance. `tests/support/` holds shared test code: InfluxDB setup and cleanup (`influx.js`), the stdio MCP client helper (`mcp.js`) and the console guard (`console-guard.js`, `console.js`).
-- `direct-tests/` contains handler tests against an InfluxDB instance.
+- `tests/` contains Docker-free unit, configuration, handler and HTTP transport tests, plus `integration.test.js`, which needs an InfluxDB instance. `tests/support/` holds shared test code: InfluxDB setup and cleanup (`influx.js`), the stdio MCP client helper (`mcp.js`) and the console guard (`console-guard.js`, `console.js`).
 - Keep assets and sample configurations near their consumers. Check README references to `claude_desktop_config.json` when wiring integrations.
 
 ## Build, Test, and Development Commands
@@ -24,8 +23,8 @@
 - `npm test` — run the suites that need neither Docker nor InfluxDB.
 - `npm test -- -t "test name"` — run a single test by name (for example, `npm test -- -t "refuses to follow redirects"`).
 - `npm test -- tests/<suite>.test.js` — run one suite.
-- `scripts/test-influx.sh` — start a throwaway InfluxDB with Docker Compose (loopback only, random credentials), run the integration suites, and remove it.
-- `npm run test:integration` — run the integration suites against the instance in `INFLUXDB_TEST_URL`, `INFLUXDB_TEST_ADMIN_TOKEN` and `INFLUXDB_TEST_ORG`; they are skipped when these are unset, and fail instead with `REQUIRE_INFLUX_TESTS=1`.
+- `scripts/test-influx.sh` — start a throwaway InfluxDB with Docker Compose (loopback only, random credentials), run the integration suite, and remove it.
+- `npm run test:integration` — run `tests/integration.test.js` against the instance in `INFLUXDB_TEST_URL`, `INFLUXDB_TEST_ADMIN_TOKEN` and `INFLUXDB_TEST_ORG`; it is skipped when these are unset, and fails instead with `REQUIRE_INFLUX_TESTS=1`.
 - Set `DEBUG=mcp:*` to enable detailed MCP protocol logging when debugging. This logs full messages, including query text and written data; do not enable it by default.
 
 ## Coding Style & Naming Conventions
@@ -51,8 +50,8 @@
 
 - Jest is used for testing and is configured through `jest.config.js`; the npm scripts in `package.json` set its options. It runs native ESM with no transform; there is no TypeScript toolchain.
 - Jest requires `NODE_OPTIONS=--experimental-vm-modules`.
-- The integration suites use a 60-second Jest timeout.
-- Place end-to-end scenarios under `tests/` and unit-level handler checks under `direct-tests/`.
+- The integration suite uses a 60-second Jest timeout.
+- Put handler checks against a mocked InfluxDB client in `tests/handlers.test.js`, which runs with `npm test`. Put end-to-end scenarios in `tests/integration.test.js`, which exercises the server only through MCP and uses the InfluxDB API for setup, cleanup and checking side effects.
 - Name test files after the feature under test (for example, `handlers.test.js`).
 - Keep test setup and teardown symmetrical. Name everything a test creates with `uniqueName()` from `tests/support/influx.js`, and delete only those resources.
 - Tests must never use the Docker API, and must never stop, kill or remove containers, processes or data they did not create. Integration tests get InfluxDB from `INFLUXDB_TEST_*`; a loopback URL is enforced.
@@ -63,7 +62,7 @@
 - Tests mock `src/config/env.js` and `src/utils/influxClient.js` using explicit export lists (the latter must include `influxJson`). Update these mocks when adding exports imported by handlers.
 - Wait for asynchronous events with `waitForEvent()` from `tests/support/events.js`; it is bounded and fails with a message instead of hanging.
 - Add lightweight mocks when new code cannot be exercised end-to-end.
-- Before opening a PR, run `npm test` and `scripts/test-influx.sh` (or rely on CI for the integration suites) and verify that all tests pass.
+- Before opening a PR, run `npm test` and `scripts/test-influx.sh` (or rely on CI for the integration suite) and verify that all tests pass.
 
 ## Environment Variables
 
@@ -111,7 +110,7 @@
 
 ## Troubleshooting
 
-- The integration suites need `INFLUXDB_TEST_*` set; `scripts/test-influx.sh` sets them.
+- The integration suite needs `INFLUXDB_TEST_*` set; `scripts/test-influx.sh` sets them.
 - Port conflicts may occur if another service is using port `8086`; use `INFLUXDB_TEST_PORT=<port> scripts/test-influx.sh`.
 - Direct API testing can help bypass MCP client connection issues during debugging.
 - After an interrupted `scripts/test-influx.sh` run, remove only its project with `docker compose -p influxdb-mcp-test down --volumes`.

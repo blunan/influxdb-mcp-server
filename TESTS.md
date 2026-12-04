@@ -6,7 +6,7 @@ The test suites check the server's handlers, its Streamable HTTP transport and i
 
 - Node.js 22 or later
 - npm
-- For the integration suites only: an InfluxDB 2.x instance on a loopback address, or Docker Compose to start one with `scripts/test-influx.sh`
+- For the integration suite only: an InfluxDB 2.x instance on a loopback address, or Docker Compose to start one with `scripts/test-influx.sh`
 
 ## Setup
 
@@ -20,16 +20,16 @@ npm install
 # Suites that need neither Docker nor InfluxDB (the default)
 npm test
 
-# Integration suites against a throwaway InfluxDB started with Docker Compose
+# Integration suite against a throwaway InfluxDB started with Docker Compose
 scripts/test-influx.sh
 
-# Integration suites against an instance you started yourself
+# Integration suite against an instance you started yourself
 INFLUXDB_TEST_URL=http://127.0.0.1:8086 \
 INFLUXDB_TEST_ADMIN_TOKEN=... \
 INFLUXDB_TEST_ORG=... \
   npm run test:integration
 
-# Everything (the integration suites are skipped unless INFLUXDB_TEST_* is set)
+# Everything (the integration suite is skipped unless INFLUXDB_TEST_* is set)
 npm run test:all
 ```
 
@@ -43,24 +43,24 @@ These run with `npm test` and need neither Docker nor InfluxDB:
 - `tests/http-transport.test.js` runs the Streamable HTTP app in-process and checks Host and Origin validation, CORS and preflight, bearer authentication, slow-request timeouts, client disconnects, routing (405 and 404), body and concurrency limits, response headers, the access log, JSON-RPC error responses, concurrent stateless requests, and CLI startup/refusal behaviour
 - `tests/pagination.test.js` covers orgs and buckets paging, the 100-page cap and its probe, an oversized page, a failing second page and signal forwarding
 - `tests/shutdown.test.js` covers graceful HTTP shutdown: the in-flight request finishing, the keep-alive sweep, a second signal and grace expiry (this test takes about 8 s)
-- `tests/tool-schema.test.js` checks advertised tool schemas and annotations, read-only mode and the opt-in query resource
+- `tests/handlers.test.js` covers every resource and tool handler against a mocked InfluxDB client: the exact request sent, the reply shape, error branches and their logged line, validation (a missing org or bucket makes no request), the `INFLUXDB_ORG` and `INFLUXDB_BUCKET` defaults and retention, and signal forwarding for write-data, query-data, create-bucket and create-org
+- `tests/tool-schema.test.js` checks advertised tool schemas and annotations, read-only mode and the opt-in query resource. In read-only mode it calls the write tools, and with default settings it reads the query resource, and asserts both are refused with -32602 (`Tool ... not found` as an `isError` result, `Resource ... not found` as a thrown error)
 - `tests/prompts.test.js` fetches both prompts through the server and checks their content
 - `tests/csv-parsing.test.js` covers Flux CSV edge cases in the measurements resource
 
-These run with `npm run test:integration` and need InfluxDB:
+This runs with `npm run test:integration` and needs InfluxDB:
 
-- `tests/integration.test.js` runs the MCP server over stdio, through the SDK client and with raw JSON-RPC, and checks every tool and resource against the InfluxDB API (including a buckets listing of more than 20 buckets), which it also exercises directly as a baseline
-- `direct-tests/handlers.test.js` calls each resource and tool handler directly
+- `tests/integration.test.js` runs the MCP server over stdio, through the SDK client and with raw JSON-RPC, and checks every tool and resource (including a buckets listing of more than 20 buckets and create-org). It uses the InfluxDB API only for setup, cleanup and checking side effects
 
 ## Test Environment
 
-The integration suites read the instance from:
+The integration suite reads the instance from:
 
-- `INFLUXDB_TEST_URL`: loopback URL such as `http://127.0.0.1:8086`. Remote URLs are refused, because the suites write data and create and delete buckets and orgs with an admin token
+- `INFLUXDB_TEST_URL`: loopback URL such as `http://127.0.0.1:8086`. Remote URLs are refused, because the suite writes data and creates and deletes buckets and orgs with an admin token
 - `INFLUXDB_TEST_ADMIN_TOKEN`: operator token for that instance
 - `INFLUXDB_TEST_ORG`: organization created at setup
 
-Without these variables the suites are skipped. Set `REQUIRE_INFLUX_TESTS=1` (as CI does) to make that a failure instead.
+Without these variables the suite is skipped. Set `REQUIRE_INFLUX_TESTS=1` (as CI does) to make that a failure instead.
 
 `scripts/test-influx.sh` starts `docker-compose.test.yml` as the `influxdb-mcp-test` Compose project: a digest-pinned `influxdb:2.7`, published on `127.0.0.1` only, with random credentials and data on tmpfs. It removes that project when the run ends. In CI the same image runs as a GitHub Actions service container. Dependabot does not update that digest: bump it by hand together with `docker-compose.test.yml`.
 
@@ -91,17 +91,18 @@ npm test -- tests/http-transport.test.js
 scripts/test-influx.sh -t "should list buckets - MCP client"
 ```
 
-Every test can run on its own: the integration suites write their sample data in `beforeAll`.
+Every test can run on its own: the integration suite writes its sample data in `beforeAll`.
 
 ## Testing Approaches
 
 1. **Integration tests** (`tests/integration.test.js`):
    - Run the MCP server over stdio against a real InfluxDB, through the SDK client, and once with raw newline-delimited JSON-RPC, which also checks that stdout carries nothing but JSON-RPC
    - Verify each tool's effect through the InfluxDB API, by the ID the tool reports where it reports one
-   - Exercise the InfluxDB API directly as a baseline, so a failure points at either the server or the instance
+   - Reach the server only through MCP; the InfluxDB API serves setup, cleanup and side-effect checks
 
-2. **Direct handler tests** (`direct-tests/handlers.test.js`):
-   - Call each handler function directly, without the MCP protocol, with `src/config/env.js` mocked
+2. **Handler tests** (`tests/handlers.test.js`):
+   - Call each handler function directly, without the MCP protocol, with `src/config/env.js` and `src/utils/influxClient.js` mocked, and assert on the requests sent and the replies returned
+   - Need neither Docker nor InfluxDB
 
 3. **Tool schema and prompt tests** (`tests/tool-schema.test.js`, `tests/prompts.test.js`):
    - Spawn the server over stdio and inspect the advertised tools, resources and prompts
@@ -124,7 +125,7 @@ A test must fail whenever the behaviour it names is broken:
 
 - All tests are now passing
 - Previous issues with list operations timing out have been resolved
-- The integration tests now correctly validate both direct API access and MCP server functionality
+- The integration tests validate the MCP server only through MCP
 
 ### Lessons Learned from Testing Issues
 
@@ -133,7 +134,7 @@ During development, we encountered several challenges with testing the MCP serve
 #### 1. MCP Protocol Compatibility Issues
 
 - **Problem**: The MCP client and server had compatibility issues with method names and protocol implementation.
-- **Solution**: Created direct handler tests that bypass the MCP protocol to validate core functionality independently of protocol issues.
+- **Solution**: Created handler tests that bypass the MCP protocol (now `tests/handlers.test.js`, against a mocked InfluxDB client) to validate core functionality independently of protocol issues.
 
 #### 2. Authentication Token Mismatch
 
@@ -143,7 +144,7 @@ During development, we encountered several challenges with testing the MCP serve
 #### 3. Multiple Server Process Conflicts
 
 - **Problem**: The test suite was creating two instances of the server process - one explicitly and another through the StdioClientTransport, causing conflicts and connection issues.
-- **Solution**: Restructured the tests to either use direct API calls or properly manage a single server process instance.
+- **Solution**: Restructured the tests to manage a single server process instance.
 
 #### 4. Environment Variable Persistence
 
