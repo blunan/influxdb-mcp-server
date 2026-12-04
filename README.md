@@ -36,7 +36,7 @@ The server exposes the following resources:
    - Executes a Flux query and returns results as JSON (`headers` and one record per row, across all result tables)
    - Disabled by default because reading it runs arbitrary Flux, which can write data (`to()`) or reach other systems (`http`, `sql`), and clients may read resources without asking for approval. Use the `query-data` tool instead
 
-The orgs and buckets resources page through InfluxDB with `limit=100` and an increasing `offset`, and stop at the first page that is not exactly 100 items. They return at most 100 pages (10,000 items). When more items exist past that cap (found with one `limit=1&offset=10000` probe), the response includes `"truncated": true`; otherwise the key is absent. InfluxDB's `links` property is not returned, because those links pointed at single InfluxDB pages.
+The orgs and buckets resources page through InfluxDB with `limit=100` and an increasing `offset`, and stop at the first page that is not exactly 100 items. They return at most 100 pages (10,000 items), at most `INFLUXDB_MAX_RESPONSE_BYTES` of serialized items in total, and take at most 10 seconds for the whole listing (one shared budget, not per page); a listing that passes the size or time bound fails with an error instead of returning a partial list. When more items exist past that cap (found with one `limit=1&offset=10000` probe), the response includes `"truncated": true`; otherwise the key is absent. InfluxDB's `links` property is not returned, because those links pointed at single InfluxDB pages.
 
 Listings can be incomplete in two cases:
 
@@ -82,7 +82,7 @@ The server requires these environment variables:
 - `INFLUXDB_BUCKET` (optional): Default bucket name. When set, `bucket` becomes optional on the `write-data` tool
 - `INFLUXDB_READ_ONLY` (optional): Set to `true` to register only the `query-data` tool (no `write-data`, `create-bucket` or `create-org`). Flux can still write with `to()`, so pair it with a read-only token
 - `INFLUXDB_ENABLE_QUERY_RESOURCE` (optional): Set to `true` to register the `influxdb://query/...` resource. The server warns at startup when this is combined with `INFLUXDB_READ_ONLY=true`, because the resource runs arbitrary Flux
-- `INFLUXDB_MAX_RESPONSE_BYTES` (optional): Largest InfluxDB response the server will buffer, in bytes (defaults to 10485760, i.e. 10 MiB). Larger query results fail with an error instead of exhausting memory. Over HTTP, worst-case memory grows with `MCP_HTTP_MAX_CONCURRENT` × `INFLUXDB_MAX_RESPONSE_BYTES` (defaults 32 × 10 MiB), so size the two together
+- `INFLUXDB_MAX_RESPONSE_BYTES` (optional): Largest InfluxDB response the server will buffer, in bytes (defaults to 10485760, i.e. 10 MiB). Larger query results fail with an error instead of exhausting memory. Over HTTP, worst-case memory grows with `MCP_HTTP_MAX_CONCURRENT` × `INFLUXDB_MAX_RESPONSE_BYTES` (defaults 32 × 10 MiB), so size the two together. The orgs and buckets listings count against the same limit in total, not per page
 - `DEBUG` (optional): Set to `mcp:*` to log every MCP message to stderr, plus per-call lines naming orgs, buckets and queries. This includes query text and written data, so leave it off in production
 
 Boolean settings accept only `true` or `false`; any other value stops the server so a typo cannot silently leave a protection off.

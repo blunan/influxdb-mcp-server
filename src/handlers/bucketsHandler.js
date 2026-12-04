@@ -1,4 +1,5 @@
 import { listAllPages } from "../utils/paginate.js";
+import { DEFAULT_TIMEOUT_MS } from "../utils/influxClient.js";
 import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: List Buckets
@@ -6,7 +7,7 @@ export async function listBuckets(uri, extra) {
   try {
     const { items, truncated } = await listAllPages("/api/v2/buckets", "buckets", {
       signal: extra?.signal,
-      timeoutMs: 5000,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
     });
     logMcpDebug(`Found ${items.length} buckets${truncated ? " (truncated at the page cap)" : ""}`);
 
