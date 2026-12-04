@@ -117,8 +117,11 @@ describe("influxRequest timeouts and limits", () => {
     await expect(influxJson("/exact-limit", {}, 2000)).rejects.toThrow(SyntaxError);
   });
 
-  test("influxJson passes errors and timeouts through", async () => {
+  test("influxJson passes InfluxDB errors through", async () => {
     await expect(influxJson("/bad", {}, 200)).rejects.toThrow("InfluxDB API Error (400): bad request");
+  });
+
+  test("influxJson passes timeouts through", async () => {
     await expect(influxJson("/body-hang", {}, 200)).rejects.toThrow("timed out after 200ms");
   });
 
@@ -244,6 +247,56 @@ describe("influxRequest timeouts and limits", () => {
       const { signal } = new AbortController();
       await expect(influxRequest("/json", { signal }, 2000)).resolves.toBe('{"ok":true}');
     });
+  });
+
+  // fetch is stubbed so these hold even when it ignores the abort, as a slow
+  // runner once seemed to make it do. A regression fails within the short
+  // per-test timeout instead of hanging
+  describe("when fetch ignores the abort", () => {
+    const BOUND_MS = 3000;
+    const stalledBody = () => {
+      const stream = new EventEmitter();
+      stream.body = new ReadableStream({
+        start: (controller) => controller.enqueue(new TextEncoder().encode(",result\r\n")),
+        // Called once the first chunk has been read; never produces another
+        pull: () => {
+          stream.emit("first chunk read");
+          return new Promise(() => {});
+        },
+      });
+      return stream;
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    test("times out when fetch never settles", async () => {
+      const stub = jest.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
+      await expect(influxRequest("/x", {}, 200)).rejects.toThrow("timed out after 200ms");
+      expect(stub).toHaveBeenCalledTimes(1);
+      expect(takeConsoleCalls("error")).toEqual([
+        expect.stringMatching(/^Error in influxRequest GET http:\/\/127\.0\.0\.1:\d+\/x: /),
+      ]);
+    }, BOUND_MS);
+
+    test("times out when the body stream never ends", async () => {
+      const stub = jest.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(stalledBody().body));
+      await expect(influxRequest("/x", {}, 200)).rejects.toThrow("timed out after 200ms");
+      expect(stub).toHaveBeenCalledTimes(1);
+      expect(takeConsoleCalls("error")).toEqual([]);
+    }, BOUND_MS);
+
+    test("is cancelled when the body stream never ends", async () => {
+      const source = stalledBody();
+      const stub = jest.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(source.body));
+      const controller = new AbortController();
+      const firstChunkRead = waitForEvent(source, "first chunk read", "the first chunk to be read", 2000);
+      const result = influxRequest("/x", { signal: controller.signal }, 30000).catch((error) => error);
+      await firstChunkRead;
+      controller.abort();
+      expect(await result).toEqual(new Error("InfluxDB request cancelled"));
+      expect(stub).toHaveBeenCalledTimes(1);
+      expect(takeConsoleCalls("error")).toEqual([]);
+    }, BOUND_MS);
   });
 
   test.each(["@other.example/api/v2/orgs", "api/v2/orgs", ".other.example/", "", undefined])(

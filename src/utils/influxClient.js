@@ -78,11 +78,22 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
     return undefined;
   };
 
+  // fetch may not error a pending request or a body stream when it is aborted,
+  // so settle on the signal ourselves: the timeout must bound the request
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  aborted.catch(() => {}); // the race only observes it while a request is pending
+  const untilAborted = (promise) => Promise.race([promise, aborted]);
+
   // Failures while reading the body abort the request, which drops the
   // connection when the body is abandoned (e.g. because it is too large)
   const readBody = async (read) => {
     try {
-      return await read();
+      return await untilAborted(read());
     } catch (error) {
       controller.abort();
       throw abortError() ?? error;
@@ -94,17 +105,19 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
   try {
     let response;
     try {
-      response = await fetch(url, {
-        ...options,
-        headers: {
-          Authorization: `Token ${INFLUXDB_TOKEN}`,
-          "Content-Type": "application/json",
-          ...options.headers,
-        },
-        // Never forward the token to wherever a redirect points
-        redirect: "error",
-        signal,
-      });
+      response = await untilAborted(
+        fetch(url, {
+          ...options,
+          headers: {
+            Authorization: `Token ${INFLUXDB_TOKEN}`,
+            "Content-Type": "application/json",
+            ...options.headers,
+          },
+          // Never forward the token to wherever a redirect points
+          redirect: "error",
+          signal,
+        }),
+      );
     } catch (error) {
       // A client that went away is not an error worth logging
       if (!cancelled()) {
@@ -123,6 +136,7 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
     return await readBody(() => readLimitedText(response, MAX_RESPONSE_BYTES));
   } finally {
     clearTimeout(timeoutId);
+    signal.removeEventListener("abort", onAbort);
   }
 }
 
