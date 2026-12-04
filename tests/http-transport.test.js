@@ -461,7 +461,11 @@ describe("HTTP transport hardening", () => {
   });
 
   describe("client disconnect", () => {
-    test("abandons the InfluxDB query and frees the request slot", async () => {
+    // The wait for the upstream to see the connection close is the regression
+    // check (without forwarding the abort signal the query runs on until its
+    // timeout). The slot assertion alone would also pass without it, because
+    // the slot is released when the client's connection closes.
+    test("closes the InfluxDB query when the client disconnects, and the next request is served", async () => {
       const port = await listen({ maxConcurrent: 1 });
       const payload = JSON.stringify({
         jsonrpc: "2.0",
