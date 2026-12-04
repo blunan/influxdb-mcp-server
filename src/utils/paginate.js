@@ -6,8 +6,8 @@ export const PAGE_SIZE = 100;
 export const MAX_PAGES = 100;
 
 // Fetch every item of an InfluxDB list endpoint (`key` is the array property
-// of the response, e.g. "buckets") with limit/offset paging until a short
-// page. Every page gets its own timeout and the caller's signal. When the page
+// of the response, e.g. "buckets") with limit/offset paging until a page that is
+// not exactly full. Every page gets its own timeout and the caller's signal. When the page
 // cap is reached with the last page still full, there may be more items and
 // the result says so with truncated: true, decided by one probe request past
 // the last page.
@@ -16,7 +16,9 @@ export const MAX_PAGES = 100;
 // so with a token that cannot read every bucket or org, a page can come back
 // empty (or short) while later pages still hold readable items, and no stop
 // rule can be complete. A complete listing needs a token that can read every
-// bucket or org listed.
+// bucket or org listed. Offset paging is also not a snapshot: a bucket or org
+// created or deleted mid-listing can shift items across a page boundary, so one
+// may be skipped or repeated.
 export async function listAllPages(endpoint, key, { signal, timeoutMs }) {
   const items = [];
   for (let page = 0; page < MAX_PAGES; page++) {
