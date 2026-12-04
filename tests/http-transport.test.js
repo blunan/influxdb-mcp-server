@@ -146,6 +146,20 @@ describe("HTTP transport hardening", () => {
       expect(res.status).toBe(200);
     });
 
+    test("accepts a Host header for a non-canonical IPv6 entry", async () => {
+      const { allowedHosts } = resolveHttpConfig(
+        { http: true },
+        { MCP_ALLOWED_HOSTS: "[2001:0db8::1]:3000, MCP.example.com" },
+      );
+      const hostsPort = await listen({ allowedHosts });
+      for (const host of ["[2001:db8::1]", "MCP.example.com"]) {
+        const res = await request(hostsPort, { body: INITIALIZE, headers: { Host: `${host}:${hostsPort}` } });
+        expect(res.status).toBe(200);
+      }
+      const rejected = await request(hostsPort, { body: INITIALIZE, headers: { Host: `[2001:db8::2]:${hostsPort}` } });
+      expect(rejected.status).toBe(403);
+    });
+
     test("accepts the IPv6 loopback Host", async () => {
       const res = await request(port, { body: INITIALIZE, headers: { Host: `[::1]:${port}` } });
       expect(res.status).toBe(200);
