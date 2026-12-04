@@ -1,7 +1,7 @@
 # Dockerfile for InfluxDB MCP Server
 # Both stages use the same base image, pinned by digest (node:26-trixie-slim,
-# multi-arch index) so builds are reproducible; update the tag and digest
-# together.
+# multi-arch index); update the tag and digest together. The runtime stage also
+# applies Debian security updates, so builds are not bit-for-bit reproducible.
 FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build
 
 WORKDIR /app
