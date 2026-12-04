@@ -9,7 +9,7 @@
   - `src/handlers/` contains resource and tool implementations.
   - `src/prompts/` stores reusable prompt templates.
   - `src/config/` contains environment, HTTP transport and secret-file configuration (`env.js`, `http.js` and `secrets.js`).
-  - `src/utils/` contains shared utilities, including the InfluxDB client, Flux CSV parser, Flux escaping, and logging.
+  - `src/utils/` contains shared utilities, including the InfluxDB client, `csv.js` (Flux CSV parser and `extractFluxColumn`), `paginate.js` (`listAllPages`, limit/offset paging), Flux escaping, and logging.
 - `tests/` contains Docker-free unit, configuration and HTTP transport tests, plus `integration.test.js`, which needs an InfluxDB instance. `tests/support/` holds shared test code: InfluxDB setup and cleanup (`influx.js`), the stdio MCP client helper (`mcp.js`) and the console guard (`console-guard.js`, `console.js`).
 - `direct-tests/` contains handler tests against an InfluxDB instance.
 - Keep assets and sample configurations near their consumers. Check README references to `claude_desktop_config.json` when wiring integrations.
@@ -44,6 +44,7 @@
 - Route InfluxDB calls through `influxRequest()` so request timeouts, response size limits and redirect refusal are applied. It resolves to the response body as text (`""` for 204 or no body); use `influxJson()` to parse JSON. Both honour `options.signal`.
 - Handlers take the SDK `extra` argument and pass `extra?.signal` to `influxRequest`/`influxJson`, so a client disconnect or `notifications/cancelled` aborts the InfluxDB request. Do not log a cancelled request as an error.
 - Pass any log line built from client or upstream text through `sanitizeForLog(value, maxLength = 64)` from `src/utils/loggerConfig.js`. Log lines that name orgs, buckets or queries use `logMcpDebug`.
+- List orgs and buckets through `listAllPages()` (`src/utils/paginate.js`), not a single request: InfluxDB returns 20 items by default.
 - Register tools with `registerTool` and conservative annotations; keep write and admin tools out of read-only mode.
 
 ## Testing Guidelines

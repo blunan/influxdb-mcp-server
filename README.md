@@ -24,17 +24,24 @@ This MCP server provides:
 The server exposes the following resources:
 
 1. **Organizations List**: `influxdb://orgs`
-   - Displays all organizations in the InfluxDB instance
+   - Lists the organizations in the InfluxDB instance, paged 100 at a time up to 10,000 (see below)
 
 2. **Buckets List**: `influxdb://buckets`
-   - Shows all buckets with their metadata
+   - Lists the buckets with their metadata, paged 100 at a time up to 10,000 (see below)
 
 3. **Bucket Measurements**: `influxdb://bucket/{bucketName}/measurements`
-   - Lists all measurements within a specified bucket (uses `INFLUXDB_ORG`)
+   - Lists all measurements within a specified bucket (uses `INFLUXDB_ORG`); reads only the `_value` column of the Flux result
 
 4. **Query Data**: `influxdb://query/{orgName}/{fluxQuery}` (opt-in: set `INFLUXDB_ENABLE_QUERY_RESOURCE=true`)
    - Executes a Flux query and returns results as JSON (`headers` and one record per row, across all result tables)
    - Disabled by default because reading it runs arbitrary Flux, which can write data (`to()`) or reach other systems (`http`, `sql`), and clients may read resources without asking for approval. Use the `query-data` tool instead
+
+The orgs and buckets resources page through InfluxDB with `limit=100` and an increasing `offset`, and stop at the first page that is not exactly 100 items. They return at most 100 pages (10,000 items). When more items exist past that cap (found with one `limit=1&offset=10000` probe), the response includes `"truncated": true`; otherwise the key is absent. InfluxDB's `links` property is not returned, because those links pointed at single InfluxDB pages.
+
+Listings can be incomplete in two cases:
+
+- InfluxDB applies a token's permissions after `limit` and `offset`. On an instance with more than 100 buckets (or orgs), a token that can read only some of them can get an empty or short page while later pages still hold readable items, and `truncated` cannot detect it. A complete list needs a token that can read every bucket (or org) listed.
+- Offset paging is not a snapshot: items created or deleted during a listing can be skipped or repeated.
 
 Template variables (`bucketName`, `orgName`, `fluxQuery`) must be percent-encoded, e.g. with `encodeURIComponent`, so names containing spaces or `/` and multi-line queries survive the URI.
 
@@ -75,7 +82,7 @@ The server requires these environment variables:
 - `INFLUXDB_BUCKET` (optional): Default bucket name. When set, `bucket` becomes optional on the `write-data` tool
 - `INFLUXDB_READ_ONLY` (optional): Set to `true` to register only the `query-data` tool (no `write-data`, `create-bucket` or `create-org`). Flux can still write with `to()`, so pair it with a read-only token
 - `INFLUXDB_ENABLE_QUERY_RESOURCE` (optional): Set to `true` to register the `influxdb://query/...` resource. The server warns at startup when this is combined with `INFLUXDB_READ_ONLY=true`, because the resource runs arbitrary Flux
-- `INFLUXDB_MAX_RESPONSE_BYTES` (optional): Largest InfluxDB response the server will buffer, in bytes (defaults to 10485760, i.e. 10 MiB). Larger query results fail with an error instead of exhausting memory
+- `INFLUXDB_MAX_RESPONSE_BYTES` (optional): Largest InfluxDB response the server will buffer, in bytes (defaults to 10485760, i.e. 10 MiB). Larger query results fail with an error instead of exhausting memory. Over HTTP, worst-case memory grows with `MCP_HTTP_MAX_CONCURRENT` × `INFLUXDB_MAX_RESPONSE_BYTES` (defaults 32 × 10 MiB), so size the two together
 - `DEBUG` (optional): Set to `mcp:*` to log every MCP message to stderr, plus per-call lines naming orgs, buckets and queries. This includes query text and written data, so leave it off in production
 
 Boolean settings accept only `true` or `false`; any other value stops the server so a typo cannot silently leave a protection off.
@@ -87,10 +94,14 @@ The following variables apply only to the Streamable HTTP transport (see [HTTP t
 - `MCP_ALLOWED_HOSTS` (optional): Comma-separated hostnames accepted in the `Host` header; a port is allowed and ignored. Entries are canonicalized at startup with the WHATWG URL parser (IPv6 is bracketed and compressed, so `[2001:0db8::1]` becomes `[2001:db8::1]`), and a `Host` header with a non-canonical IPv6 address gets `400`. An entry with a scheme, credentials, path, query or fragment stops startup. Defaults to `localhost,127.0.0.1,[::1]` plus the bind address on loopback; unset means no `Host` check on other interfaces. Required for unauthenticated non-loopback servers
 - `MCP_ALLOWED_ORIGINS` (optional): Comma-separated browser origins (e.g. `https://app.example.com`) allowed to call the server. Requests carrying any other `Origin` header are rejected; native MCP clients send none. Listed origins also get CORS headers so browser clients such as MCP Inspector in direct mode work (see [CORS](#cors)). Defaults to none
 - `MCP_HTTP_ALLOW_UNAUTHENTICATED` (optional): Set to `true` to listen on a non-loopback interface without `MCP_AUTH_TOKEN`, e.g. behind a reverse proxy that authenticates for you. `MCP_ALLOWED_HOSTS` must then be set
-- `MCP_HTTP_MAX_CONCURRENT` (optional): Maximum requests handled at once (defaults to 32); further requests get `503` with `Retry-After`
+- `MCP_HTTP_MAX_CONCURRENT` (optional): Maximum requests handled at once (defaults to 32); further requests get `503` with `Retry-After`. Size it together with `INFLUXDB_MAX_RESPONSE_BYTES`, since worst-case memory is their product
 - `MCP_HTTP_BODY_LIMIT` (optional): Maximum request body size (defaults to `4mb`; accepts `b`, `kb` or `mb` suffixes; zero is rejected). Raise it for very large `write-data` batches
 
 Requests to InfluxDB time out after 10 seconds (60 seconds for queries, 30 seconds for writes), including the time spent reading the response. Redirects from InfluxDB are refused so the token is never sent elsewhere. When the HTTP client disconnects, or a stdio client sends `notifications/cancelled`, the in-flight InfluxDB request is aborted too. A cancelled request is not logged as an error.
+
+In Flux CSV results, only an unquoted leading `#` starts an annotation row; a quoted `"#..."` in the first column is data.
+
+On `SIGINT` or `SIGTERM` the HTTP transport stops accepting connections, closes idle keep-alive connections, lets in-flight requests finish for up to 8 seconds, then cuts the remaining connections and exits 0. A second signal exits immediately. stdio exits immediately. Docker's default stop timeout (10 seconds) and Kubernetes' `terminationGracePeriodSeconds` (30 seconds) leave room for it; keep any stop timeout you set (`docker stop --time`, Compose `stop_grace_period`) above 8 seconds, or in-flight requests are cut when the process is killed.
 
 ### Secrets
 
@@ -221,7 +232,7 @@ docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
 
 The server acts with its InfluxDB token on behalf of whatever drives it: the MCP client, the model, and anything that can influence the model. Treat the token as the real security boundary.
 
-- **Scope the token.** Give the server a token with only the permissions it needs, ideally read-only and limited to specific buckets. Use an operator or all-access token only if you need `create-org`.
+- **Scope the token.** Give the server a token with only the permissions it needs, ideally read-only and limited to specific buckets. A token that cannot read every bucket may see an incomplete `influxdb://buckets` list on instances with more than 100 buckets (see [Resources](#resources)). Use an operator or all-access token only if you need `create-org`.
 - **`INFLUXDB_ORG` and `INFLUXDB_BUCKET` are defaults, not boundaries.** Tools accept any org or bucket the token can reach.
 - **Read-only mode.** `INFLUXDB_READ_ONLY=true` removes the write and admin tools. Flux can still write with `to()`, so pair it with a read-only token.
 - **Flux reaches the network.** Queries run inside InfluxDB, and Flux's `http`, `sql` and `influxdata/influxdb/secrets` packages can call other systems or read secrets from the InfluxDB host. Restrict that host's outbound network access and the token's permissions accordingly.
@@ -239,6 +250,12 @@ Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 - Blank or whitespace-only `INFLUXDB_TOKEN` and `MCP_AUTH_TOKEN` values, and `*_FILE` targets that are empty, not regular files or larger than 64 KiB, stop startup.
 - `MCP_HTTP_BODY_LIMIT=0` (also `0kb` and so on) is rejected.
 - Invalid `MCP_ALLOWED_HOSTS` entries (scheme, credentials, path, query or fragment) are rejected.
+
+It also changes responses and shutdown:
+
+- The `influxdb://orgs` and `influxdb://buckets` lists are now read in pages of 100, up to 10,000 items (previously one request, which InfluxDB caps at 20 by default). They have no `links` property and include `"truncated": true` when capped.
+- A quoted leading `#` in the first CSV column is now data, not an annotation row.
+- HTTP shutdown on `SIGINT` or `SIGTERM` now drains in-flight requests for up to 8 seconds.
 
 ## Upgrading to 0.5.0
 
@@ -311,7 +328,8 @@ The server code is organized into a modular structure:
     - `app.js` - Express app and `createHttpServer` (Host and Origin validation, CORS, bearer auth, body and concurrency limits, request timeouts, access log)
   - `utils/` - Utility functions
     - `influxClient.js` - InfluxDB API client (`influxRequest` returns the body text, `influxJson` parses it) with request timeouts, response size limits and cancellation
-    - `csv.js` - Flux CSV response parser
+    - `csv.js` - Flux CSV response parser and `extractFluxColumn`
+    - `paginate.js` - `listAllPages`, limit/offset paging for the orgs and buckets listings
     - `flux.js` - Flux string escaping and URI parameter decoding
     - `loggerConfig.js` - Console logger configuration, `DEBUG` tracing and `sanitizeForLog`
     - `traceTransport.js` - MCP message tracing for `DEBUG=mcp:*`
@@ -332,7 +350,7 @@ This structure allows for better maintainability, easier testing, and clearer se
 
 ## Testing
 
-`npm test` runs the suites that need neither Docker nor InfluxDB: the HTTP transport's Host and Origin validation, authentication and limits, configuration checks, the InfluxDB client's timeouts and size limits, the advertised tools and prompts, and the CSV and Flux helpers.
+`npm test` runs the suites that need neither Docker nor InfluxDB: the HTTP transport's Host and Origin validation, authentication and limits, configuration checks, the InfluxDB client's timeouts and size limits, the advertised tools and prompts, paging of the orgs and buckets listings, graceful HTTP shutdown, and the CSV and Flux helpers.
 
 ```bash
 npm test

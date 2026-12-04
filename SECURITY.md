@@ -29,6 +29,7 @@ The server holds an InfluxDB token and acts with it on behalf of its MCP client 
 Out of scope:
 
 - Anything the configured InfluxDB token is itself permitted to do (scope the token instead; see "Security model" in the README)
+- Incomplete `influxdb://orgs` or `influxdb://buckets` listings from a token that cannot read every item: InfluxDB applies token permissions after `limit` and `offset` (see "Resources" in the README)
 - Flux features such as `http`, `sql` or `secrets` that InfluxDB executes on its own host
 - Prompt injection through data stored in InfluxDB, beyond the controls described in the README
 - Deployments that set `MCP_HTTP_ALLOW_UNAUTHENTICATED=true` without an authenticating proxy in front
