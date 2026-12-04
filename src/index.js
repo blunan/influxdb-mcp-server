@@ -44,9 +44,10 @@ let httpServer;
 let shuttingDown = false;
 
 function shutdownHttp(signal) {
-  console.log(`Received ${signal}, shutting down; waiting up to ${SHUTDOWN_GRACE_MS / 1000}s for requests in flight`);
   // close() stops accepting connections and calls back once every connection has ended
   httpServer.close(() => process.exit(0));
+  // Logged after close(), so anyone who sees this line is already refused
+  console.log(`Received ${signal}, shutting down; waiting up to ${SHUTDOWN_GRACE_MS / 1000}s for requests in flight`);
   // Keep-alive connections that go idle as their last response finishes would
   // otherwise hold close() open until the grace period ends
   const sweep = setInterval(() => httpServer.closeIdleConnections(), 100);
