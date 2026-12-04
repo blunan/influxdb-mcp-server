@@ -73,39 +73,41 @@ describe("Hardening: helpers and resource handlers", () => {
       expect(sanitizeForLog(undefined)).toBe("undefined");
     });
 
+    // Each handler called with the MCP request's extra argument
     const handlers = [
-      ["query resource", () => {
-        mockInfluxRequest.mockRejectedValueOnce(upstreamError());
-        return executeQuery(new URL("influxdb://query/o/q"), { orgName: "o", fluxQuery: "q" });
-      }],
-      ["measurements resource", () => {
-        mockInfluxRequest.mockRejectedValueOnce(upstreamError());
-        return bucketMeasurements(new URL("influxdb://bucket/b/measurements"), { bucketName: "b" });
-      }],
-      ["orgs resource", () => {
-        mockInfluxJson.mockRejectedValueOnce(upstreamError());
-        return listOrganizations(new URL("influxdb://orgs"));
-      }],
-      ["buckets resource", () => {
-        mockInfluxJson.mockRejectedValueOnce(upstreamError());
-        return listBuckets(new URL("influxdb://buckets"));
-      }],
-      ["write-data tool", () => {
-        mockInfluxRequest.mockRejectedValueOnce(upstreamError());
-        return writeData({ org: "o", bucket: "b", data: "m v=1" });
-      }],
-      ["create-bucket tool", () => {
-        mockInfluxJson.mockRejectedValueOnce(upstreamError());
-        return createBucket({ name: "b", orgID: "0123456789abcdef" });
-      }],
+      ["query resource", (extra) =>
+        executeQuery(new URL("influxdb://query/o/q"), { orgName: "o", fluxQuery: "q" }, extra)],
+      ["measurements resource", (extra) =>
+        bucketMeasurements(new URL("influxdb://bucket/b/measurements"), { bucketName: "b" }, extra)],
+      ["orgs resource", (extra) => listOrganizations(new URL("influxdb://orgs"), extra)],
+      ["buckets resource", (extra) => listBuckets(new URL("influxdb://buckets"), extra)],
+      ["write-data tool", (extra) => writeData({ org: "o", bucket: "b", data: "m v=1" }, extra)],
+      ["create-bucket tool", (extra) => createBucket({ name: "b", orgID: "0123456789abcdef" }, extra)],
     ];
 
+    const failUpstream = (error) => {
+      mockInfluxRequest.mockRejectedValue(error);
+      mockInfluxJson.mockRejectedValue(error);
+    };
+
     test.each(handlers)("the %s logs an upstream error as one sanitized line", async (_name, run) => {
+      failUpstream(upstreamError());
       await run();
       const lines = takeConsoleCalls("error");
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain("InfluxDB API Error (500): boom?forged [ERROR] line??[31m?end");
       expect(lines[0]).not.toMatch(/[^\x20-\x7e]/);
+    });
+
+    test.each(handlers)("the %s does not log an error when the request was cancelled", async (_name, run) => {
+      const controller = new AbortController();
+      controller.abort();
+      failUpstream(new Error("InfluxDB request cancelled"));
+
+      const result = await run({ signal: controller.signal });
+
+      expect(takeConsoleCalls("error")).toEqual([]);
+      expect(JSON.stringify(result)).toContain("InfluxDB request cancelled");
     });
 
     test("handlers do not log org, bucket or query names unless debug logging is enabled", async () => {

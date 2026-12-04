@@ -19,7 +19,9 @@ export async function listOrganizations(uri, extra) {
       }],
     };
   } catch (error) {
-    console.error("Error in list organizations resource:", sanitizeForLog(error.message, 500));
+    if (!extra?.signal?.aborted) {
+      console.error("Error in list organizations resource:", sanitizeForLog(error.message, 500));
+    }
 
     return {
       contents: [{

@@ -60,7 +60,9 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
       }],
     };
   } catch (error) {
-    console.error(`Error in bucket measurements resource: ${sanitizeForLog(error.message, 500)}`);
+    if (!extra?.signal?.aborted) {
+      console.error(`Error in bucket measurements resource: ${sanitizeForLog(error.message, 500)}`);
+    }
 
     return {
       contents: [{
