@@ -98,7 +98,7 @@ Applies to `INFLUXDB_TOKEN(_FILE)` and `MCP_AUTH_TOKEN(_FILE)`:
 
 - An empty variable counts as unset, so Compose's `${VAR:-}` works.
 - A whitespace-only value stops startup (`<NAME> contains only whitespace. Set a value, or unset it.`). This prevents a blank `MCP_AUTH_TOKEN` from silently disabling authentication.
-- A `*_FILE` target must be a regular file of at most 64 KiB and must not be empty after trimming. Symlinks are followed, so Kubernetes `..data` mounts work. Otherwise startup stops with `<NAME>_FILE is empty.`, `<NAME>_FILE must be a regular file.` or `<NAME>_FILE is larger than 64 KiB.` The regular-file check means `/dev/null` and process substitution (`*_FILE=<(cmd)`) no longer work, and it runs before opening so a FIFO cannot block startup.
+- A `*_FILE` target must be a regular file of at most 64 KiB and must not be empty after trimming. Symlinks are followed, so Kubernetes `..data` mounts work. Otherwise startup stops with `<NAME>_FILE is empty.`, `<NAME>_FILE must be a regular file.` or `<NAME>_FILE is larger than 64 KiB.` The regular-file check means `/dev/null` and process substitution (`*_FILE=<(cmd)`) no longer work, and the file is opened without blocking, so a FIFO cannot hang startup. The checks and the read use that same open file.
 
 ### Logging
 
