@@ -5,7 +5,6 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SHUTDOWN_GRACE_MS } from "../src/config/http.js";
 import { waitForEvent } from "./support/events.js";
 
 jest.setTimeout(20000);
@@ -99,6 +98,10 @@ describe("graceful shutdown in HTTP mode", () => {
   });
 
   // POST a query-data call; resolves to { status, text } once the response has ended
+  // The connection stays open after the response, as with a real keep-alive client
+  const agent = new http.Agent({ keepAlive: true });
+  afterEach(() => agent.destroy());
+
   const startQuery = () =>
     new Promise((resolve, reject) => {
       const payload = JSON.stringify({
@@ -113,6 +116,7 @@ describe("graceful shutdown in HTTP mode", () => {
           port,
           path: "/mcp",
           method: "POST",
+          agent,
           headers: {
             Host: `localhost:${port}`,
             "Content-Type": "application/json",
@@ -150,7 +154,8 @@ describe("graceful shutdown in HTTP mode", () => {
     expect(text).toContain("_result");
     await exited;
     expect(child.exitCode).toBe(0);
-    expect(Date.now() - endedAt).toBeLessThan(SHUTDOWN_GRACE_MS / 2);
+    // Well under the server's 5 s keepAliveTimeout: the idle connection is closed by the shutdown sweep
+    expect(Date.now() - endedAt).toBeLessThan(2000);
     expect(output.match(/Received SIGTERM/g)).toHaveLength(1);
   });
 
