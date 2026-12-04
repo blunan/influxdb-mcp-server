@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,9 +13,10 @@ jest.setTimeout(20000);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(__dirname, "..", "src", "index.js");
 const SECRETS_PATH = path.join(__dirname, "..", "src", "config", "secrets.js");
+const packageJson = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
 const STRONG_TOKEN = "0123456789abcdef0123456789abcdef";
 
-// Run the server with a minimal env and collect stderr until it exits or prints `until`.
+// Run the server with a minimal env and collect stdout and stderr until it exits or prints `until`.
 // A server that neither exits nor prints `until` within timeoutMs is killed
 // (so no process is left behind) and the test fails with the stderr so far.
 function runServer(args, env, until, timeoutMs = 10000) {
@@ -24,12 +25,16 @@ function runServer(args, env, until, timeoutMs = 10000) {
       env: { PATH: process.env.PATH, ...env },
     });
     let stderr = "";
+    let stdout = "";
     let timedOut = false;
     let stopped = false;
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
     }, timeoutMs);
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
       if (until && !stopped && stderr.includes(until)) {
@@ -46,7 +51,7 @@ function runServer(args, env, until, timeoutMs = 10000) {
       if (timedOut) {
         reject(new Error(`The server did not exit within ${timeoutMs}ms and was killed. stderr:\n${stderr}`));
       } else {
-        resolve({ code, stderr });
+        resolve({ code, stderr, stdout });
       }
     });
   });
@@ -313,6 +318,19 @@ describe("CLI configuration checks", () => {
 
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("prints help without a token", async () => {
+    const { code, stdout } = await runServer(["--help"], {});
+    expect(code).toBe(0);
+    expect(stdout).toContain("Usage");
+    expect(stdout).toContain("--http");
+  });
+
+  test("prints the version without a token", async () => {
+    const { code, stdout } = await runServer(["--version"], {});
+    expect(code).toBe(0);
+    expect(stdout).toBe(`${packageJson.version}\n`);
   });
 
   test("requires a token", async () => {
