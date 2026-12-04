@@ -1,12 +1,12 @@
 import { jest } from "@jest/globals";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseInfluxUrl } from "../src/config/env.js";
 import { resolveHttpConfig } from "../src/config/http.js";
-import { readSecret } from "../src/config/secrets.js";
+import { MAX_SECRET_FILE_BYTES, readSecret } from "../src/config/secrets.js";
 
 jest.setTimeout(20000);
 
@@ -173,6 +173,64 @@ describe("readSecret", () => {
     expect(() => readSecret({ TOKEN: "a", TOKEN_FILE: "/x" }, "TOKEN")).toThrow("Set only one of TOKEN and TOKEN_FILE");
   });
 
+  test("treats an empty variable as unset", () => {
+    expect(readSecret({ TOKEN: "", TOKEN_FILE: "" }, "TOKEN")).toBeUndefined();
+  });
+
+  test("throws for a variable that is only whitespace, without echoing it", () => {
+    let error;
+    try {
+      readSecret({ TOKEN: "  \t " }, "TOKEN");
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).toBe("TOKEN contains only whitespace. Set a value, or unset it.");
+  });
+
+  test("throws for an empty file", () => {
+    const file = path.join(dir, "empty");
+    writeFileSync(file, "");
+    expect(() => readSecret({ TOKEN_FILE: file }, "TOKEN")).toThrow("TOKEN_FILE is empty.");
+  });
+
+  test("throws for a file that is only whitespace", () => {
+    const file = path.join(dir, "blank");
+    writeFileSync(file, " \n\t\n");
+    expect(() => readSecret({ TOKEN_FILE: file }, "TOKEN")).toThrow("TOKEN_FILE is empty.");
+  });
+
+  test("refuses a directory", () => {
+    expect(() => readSecret({ TOKEN_FILE: dir }, "TOKEN")).toThrow("TOKEN_FILE must be a regular file.");
+  });
+
+  test("refuses a device file", () => {
+    expect(() => readSecret({ TOKEN_FILE: "/dev/null" }, "TOKEN")).toThrow("TOKEN_FILE must be a regular file.");
+  });
+
+  test("refuses a file over the size limit, but reads one at the limit", () => {
+    const big = path.join(dir, "big");
+    writeFileSync(big, "x".repeat(MAX_SECRET_FILE_BYTES + 1));
+    expect(() => readSecret({ TOKEN_FILE: big }, "TOKEN")).toThrow("TOKEN_FILE is larger than 64 KiB.");
+
+    const exact = path.join(dir, "exact");
+    writeFileSync(exact, "x".repeat(MAX_SECRET_FILE_BYTES));
+    expect(readSecret({ TOKEN_FILE: exact }, "TOKEN")).toHaveLength(MAX_SECRET_FILE_BYTES);
+  });
+
+  test("follows symlinks, as Kubernetes secret mounts need", () => {
+    mkdirSync(path.join(dir, "..2026"));
+    writeFileSync(path.join(dir, "..2026", "token"), "from-mount\n");
+    symlinkSync(path.join(dir, "..2026"), path.join(dir, "..data"));
+    symlinkSync(path.join(dir, "..data", "token"), path.join(dir, "mounted-token"));
+    expect(readSecret({ TOKEN_FILE: path.join(dir, "mounted-token") }, "TOKEN")).toBe("from-mount");
+  });
+
+  test("never includes the secret in an error", () => {
+    const file = path.join(dir, "big-secret");
+    writeFileSync(file, "hunter2".repeat(MAX_SECRET_FILE_BYTES));
+    expect(() => readSecret({ TOKEN_FILE: file }, "TOKEN")).toThrow(/^(?!.*hunter2)/s);
+  });
+
   test("reports an unreadable file without its contents", () => {
     expect(() => readSecret({ TOKEN_FILE: path.join(dir, "missing") }, "TOKEN")).toThrow(
       "Could not read TOKEN_FILE (ENOENT)",
@@ -211,6 +269,48 @@ describe("CLI configuration checks", () => {
     );
     expect(stderr).toContain("Authentication: bearer token required");
     expect(code).toBe(0);
+  });
+
+  test.each([
+    ["an empty file", "", "INFLUXDB_TOKEN_FILE is empty."],
+    ["a blank file", "  \n", "INFLUXDB_TOKEN_FILE is empty."],
+  ])("refuses INFLUXDB_TOKEN_FILE pointing to %s", async (_name, contents, message) => {
+    const file = path.join(dir, "blank-influx-token");
+    writeFileSync(file, contents);
+    const { code, stderr } = await runServer(["--http"], { INFLUXDB_TOKEN_FILE: file });
+    expect(code).toBe(1);
+    expect(stderr).toContain(message);
+    expect(stderr).not.toContain("is required");
+  });
+
+  test("refuses a blank INFLUXDB_TOKEN", async () => {
+    const { code, stderr } = await runServer(["--http"], { INFLUXDB_TOKEN: "   " });
+    expect(code).toBe(1);
+    expect(stderr).toContain("INFLUXDB_TOKEN contains only whitespace");
+    expect(stderr).not.toContain("is required");
+  });
+
+  test("refuses a blank MCP_AUTH_TOKEN instead of running unauthenticated", async () => {
+    // "listening on" stops the server if it wrongly starts, so the test fails instead of hanging
+    const { code, stderr } = await runServer(
+      ["--http", String(randomPort())],
+      { INFLUXDB_TOKEN: "t", MCP_AUTH_TOKEN: "   " },
+      "listening on",
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain("MCP_AUTH_TOKEN contains only whitespace");
+  });
+
+  test("refuses an empty MCP_AUTH_TOKEN_FILE instead of running unauthenticated", async () => {
+    const file = path.join(dir, "empty-auth-token");
+    writeFileSync(file, "\n");
+    const { code, stderr } = await runServer(
+      ["--http", String(randomPort())],
+      { INFLUXDB_TOKEN: "t", MCP_AUTH_TOKEN_FILE: file },
+      "listening on",
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain("MCP_AUTH_TOKEN_FILE is empty.");
   });
 
   test("refuses INFLUXDB_TOKEN together with INFLUXDB_TOKEN_FILE", async () => {
