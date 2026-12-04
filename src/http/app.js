@@ -61,7 +61,6 @@ function corsHeaders(allowedOrigins) {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Expose-Headers": CORS_EXPOSE_HEADERS,
       });
-      res.vary("Origin");
     }
     next();
   };
@@ -174,17 +173,27 @@ export function createHttpApp({
   const app = express();
   app.disable("x-powered-by");
 
+  const origins = allowedOrigins.map((origin) => origin.toLowerCase().replace(/\/$/, ""));
+
   app.use(accessLog);
   app.use(securityHeaders);
+  // With origins configured, every answer depends on Origin: CORS headers,
+  // none, or 403. Caches must not share one across origins.
+  if (origins.length > 0) {
+    app.use((req, res, next) => {
+      res.vary("Origin");
+      next();
+    });
+  }
 
   // Validate Host, Origin and credentials before reading the body so hostile
   // requests are cheap to reject
   if (allowedHosts) {
     app.use(hostHeaderValidation(allowedHosts));
   }
-  app.use(originValidation(allowedOrigins));
-  if (allowedOrigins.length > 0) {
-    app.use(corsHeaders(allowedOrigins));
+  app.use(originValidation(origins));
+  if (origins.length > 0) {
+    app.use(corsHeaders(origins));
     app.options("/mcp", corsPreflight);
   }
   if (authToken) {
