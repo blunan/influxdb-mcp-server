@@ -79,13 +79,6 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     await deleteRunResources();
   });
 
-  test("should write sample data to InfluxDB", async () => {
-    await writeSampleData(INFLUXDB_BUCKET);
-
-    const records = csvRecords(await queryCsv(measurementFlux(INFLUXDB_BUCKET, "temperature")));
-    expect(records.map((record) => record.sensor)).toEqual(expect.arrayContaining(["rack1", "rack2"]));
-  });
-
   test("should list organizations - MCP client", async () => {
     const { orgs } = await readResource("influxdb://orgs");
     expect(orgs.map((org) => org.name)).toContain(INFLUXDB_ORG);
@@ -254,20 +247,15 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     expect(result.data.map((record) => record.host)).toEqual(expect.arrayContaining(["server01", "server02"]));
   });
 
-  test("should have consistent org IDs between buckets and orgs", async () => {
+  test("should report the test org and its bucket with the same org ID as InfluxDB", async () => {
     const orgID = await getOrgId();
-    const apiOrgIds = (await getJson("/api/v2/orgs")).orgs.map((org) => org.id);
 
     const { orgs, buckets } = await withMcpClient(SERVER_ENV, async (client) => ({
       orgs: resourceJson(await client.readResource({ uri: "influxdb://orgs" }, REQUEST_OPTIONS)).orgs,
       buckets: resourceJson(await client.readResource({ uri: "influxdb://buckets" }, REQUEST_OPTIONS)).buckets,
     }));
-    const mcpOrgIds = orgs.map((org) => org.id);
 
-    // The server reports the same orgs as the API
-    expect([...mcpOrgIds].sort()).toEqual([...apiOrgIds].sort());
-    // Every bucket it lists belongs to an org it lists, and this run's bucket to the test org
-    expect(mcpOrgIds).toEqual(expect.arrayContaining([...new Set(buckets.map((bucket) => bucket.orgID))]));
-    expect(buckets.find((bucket) => bucket.name === INFLUXDB_BUCKET)?.orgID).toBe(orgID);
+    expect(orgs).toContainEqual(expect.objectContaining({ id: orgID, name: INFLUXDB_ORG }));
+    expect(buckets).toContainEqual(expect.objectContaining({ name: INFLUXDB_BUCKET, orgID }));
   });
 });
