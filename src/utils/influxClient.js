@@ -1,5 +1,5 @@
 import { INFLUXDB_TOKEN, INFLUXDB_URL, MAX_RESPONSE_BYTES } from "../config/env.js";
-import { logMcpDebug } from "./loggerConfig.js";
+import { logMcpDebug, sanitizeForLog } from "./loggerConfig.js";
 
 export const DEFAULT_TIMEOUT_MS = 10000;
 export const WRITE_TIMEOUT_MS = 30000;
@@ -89,7 +89,7 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
     }
   };
 
-  logMcpDebug(`Making ${method} request to: ${url}`);
+  logMcpDebug(`Making ${method} request to: ${sanitizeForLog(url, 300)}`);
 
   try {
     let response;
@@ -108,7 +108,7 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
     } catch (error) {
       // A client that went away is not an error worth logging
       if (!cancelled()) {
-        console.error(`Error in influxRequest ${method} ${url.split("?")[0]}:`, error.message);
+        console.error(`Error in influxRequest ${method} ${sanitizeForLog(url.split("?")[0], 300)}:`, sanitizeForLog(error.message, 500));
       }
       throw abortError() ?? describeFetchError(error);
     }

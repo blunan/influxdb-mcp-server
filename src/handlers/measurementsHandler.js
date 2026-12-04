@@ -2,6 +2,7 @@ import { influxRequest, QUERY_TIMEOUT_MS } from "../utils/influxClient.js";
 import { parseFluxCsv } from "../utils/csv.js";
 import { decodeUriParam, fluxString } from "../utils/flux.js";
 import { DEFAULT_ORG } from "../config/env.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: Get Measurements in a Bucket
 export async function bucketMeasurements(uri, { bucketName: rawBucketName }, extra) {
@@ -19,7 +20,7 @@ export async function bucketMeasurements(uri, { bucketName: rawBucketName }, ext
 
   try {
     const bucketName = decodeUriParam("bucketName", rawBucketName);
-    console.log(`Listing measurements in bucket '${bucketName}'`);
+    logMcpDebug(`Listing measurements in bucket '${sanitizeForLog(bucketName, 255)}'`);
 
     const queryBody = JSON.stringify({
       query: `import "influxdata/influxdb/schema"
@@ -48,7 +49,7 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
         .filter((m) => m !== "");
     });
 
-    console.log(`Found ${measurements.length} measurements`);
+    logMcpDebug(`Found ${measurements.length} measurements`);
 
     return {
       contents: [{
@@ -60,7 +61,7 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
       }],
     };
   } catch (error) {
-    console.error(`Error in bucket measurements resource: ${error.message}`);
+    console.error(`Error in bucket measurements resource: ${sanitizeForLog(error.message, 500)}`);
 
     return {
       contents: [{

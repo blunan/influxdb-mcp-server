@@ -3,7 +3,7 @@ import express from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
 import { DEFAULT_MAX_CONCURRENT } from "../config/http.js";
-import { logMcpDebug } from "../utils/loggerConfig.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 import { traceTransport } from "../utils/traceTransport.js";
 
 const jsonRpcError = (res, status, code, message, id = null) =>
@@ -103,15 +103,6 @@ function concurrencyLimit(maxConcurrent) {
     next();
   };
 }
-
-// Keep log lines single-line and short: these values come from the client.
-// Only printable ASCII is kept. The final replace never matches after that;
-// it is the newline-removal form CodeQL's log-injection check recognizes.
-const sanitizeForLog = (value) =>
-  String(value)
-    .replace(/[^\x20-\x7e]/g, "?")
-    .slice(0, 64)
-    .replace(/\n/g, "");
 
 // JSON-RPC methods in a request, with the tool name for tools/call. Arguments,
 // resource URIs and other params are never logged.

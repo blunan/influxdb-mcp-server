@@ -1,5 +1,5 @@
 import { influxJson } from "../utils/influxClient.js";
-import { logMcpDebug } from "../utils/loggerConfig.js";
+import { logMcpDebug, sanitizeForLog } from "../utils/loggerConfig.js";
 
 // Resource: List Organizations
 export async function listOrganizations(uri, extra) {
@@ -19,7 +19,7 @@ export async function listOrganizations(uri, extra) {
       }],
     };
   } catch (error) {
-    console.error("Error in list organizations resource:", error.message);
+    console.error("Error in list organizations resource:", sanitizeForLog(error.message, 500));
 
     return {
       contents: [{
