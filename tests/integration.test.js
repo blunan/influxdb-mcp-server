@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { jest } from "@jest/globals";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
-import { waitForEvent } from "./support/events.js";
 import {
   createRunBucket,
   csvRecords,
@@ -123,15 +122,37 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     });
 
     const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-    // Wait for stdout lines until one answers request `id`. The check and the
-    // next wait run in the same tick, so no line can arrive in between.
-    const responseTo = async (id) => {
-      const find = () => stdoutLines.map(parseJsonLine).find((message) => message?.id === id);
-      while (!find()) {
-        await waitForEvent(stdout, "line", `the server's response to request ${id}`, 10000);
-      }
-      return find();
-    };
+    // Resolve with the response to request `id`. The wait has one overall
+    // deadline, not one per line, and fails at once, with the exit code, if the
+    // server exits first ('close' comes after stdout is drained, so a response
+    // printed just before exiting is still seen). The listeners are registered
+    // in the same tick as the check of the collected lines, so none is missed.
+    const responseTo = (id, timeoutMs = 10000) =>
+      new Promise((resolve, reject) => {
+        const find = () => stdoutLines.map(parseJsonLine).find((message) => message?.id === id);
+        const settle = (finish, value) => {
+          clearTimeout(timer);
+          stdout.off("line", onLine);
+          child.off("close", onClose);
+          finish(value);
+        };
+        const onLine = () => {
+          const response = find();
+          if (response) settle(resolve, response);
+        };
+        const onClose = (code, signal) =>
+          settle(reject, new Error(`The server exited (code ${code}, signal ${signal}) before responding to request ${id}`));
+        const timer = setTimeout(
+          () => settle(reject, new Error(`Timed out after ${timeoutMs}ms waiting for the server's response to request ${id}`)),
+          timeoutMs,
+        );
+
+        stdout.on("line", onLine);
+        child.once("close", onClose);
+        const response = find();
+        if (response) settle(resolve, response);
+        else if (child.exitCode !== null || child.signalCode !== null) onClose(child.exitCode, child.signalCode);
+      });
 
     try {
       send({
