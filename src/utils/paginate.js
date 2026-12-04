@@ -9,7 +9,14 @@ export const MAX_PAGES = 100;
 // of the response, e.g. "buckets") with limit/offset paging until a short
 // page. Every page gets its own timeout and the caller's signal. When the page
 // cap is reached with the last page still full, there may be more items and
-// the result says so with truncated: true.
+// the result says so with truncated: true, decided by one probe request past
+// the last page.
+//
+// Limitation: InfluxDB applies a token's permissions after limit and offset,
+// so with a token that cannot read every bucket or org, a page can come back
+// empty (or short) while later pages still hold readable items, and no stop
+// rule can be complete. A complete listing needs a token that can read every
+// bucket or org listed.
 export async function listAllPages(endpoint, key, { signal, timeoutMs }) {
   const items = [];
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -20,5 +27,8 @@ export async function listAllPages(endpoint, key, { signal, timeoutMs }) {
     // limit costs one request, not MAX_PAGES
     if (batch.length !== PAGE_SIZE) return { items, truncated: false };
   }
-  return { items, truncated: true };
+
+  // MAX_PAGES full pages: one probe past them tells whether items were left out
+  const probe = await influxJson(`${endpoint}?limit=1&offset=${MAX_PAGES * PAGE_SIZE}`, { signal }, timeoutMs);
+  return { items, truncated: Array.isArray(probe?.[key]) && probe[key].length > 0 };
 }

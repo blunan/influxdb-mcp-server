@@ -84,10 +84,39 @@ describe("Paginated orgs and buckets resources", () => {
       const result = await handler()(new URL(uri), {});
       const body = JSON.parse(result.contents[0].text);
 
-      expect(mockInfluxJson).toHaveBeenCalledTimes(100);
-      expect(mockInfluxJson).toHaveBeenLastCalledWith(`/api/v2/${key}?limit=100&offset=9900`, expect.anything(), 5000);
+      // 100 full pages plus the probe, which here also finds an item
+      expect(mockInfluxJson).toHaveBeenCalledTimes(101);
+      expect(mockInfluxJson).toHaveBeenLastCalledWith(`/api/v2/${key}?limit=1&offset=10000`, expect.anything(), 5000);
       expect(body[key]).toHaveLength(10000);
       expect(body.truncated).toBe(true);
+    });
+
+    test("a listing of exactly 10,000 items is not truncated", async () => {
+      mockInfluxJson.mockImplementation(async (endpoint) => {
+        const offset = Number(new URL(endpoint, "http://x").searchParams.get("offset"));
+        return { [key]: offset < 10000 ? makeItems(100, offset) : [] };
+      });
+
+      const body = JSON.parse((await handler()(new URL(uri), { signal: undefined })).contents[0].text);
+
+      expect(body[key]).toHaveLength(10000);
+      expect(body).not.toHaveProperty("truncated");
+      expect(mockInfluxJson).toHaveBeenCalledTimes(101);
+      expect(mockInfluxJson).toHaveBeenLastCalledWith(`/api/v2/${key}?limit=1&offset=10000`, expect.anything(), 5000);
+    });
+
+    test("a listing of 10,001 items is truncated, and the probe gets the signal", async () => {
+      const signal = new AbortController().signal;
+      mockInfluxJson.mockImplementation(async (endpoint) => {
+        const offset = Number(new URL(endpoint, "http://x").searchParams.get("offset"));
+        return { [key]: offset < 10000 ? makeItems(100, offset) : makeItems(1, 10000) };
+      });
+
+      const body = JSON.parse((await handler()(new URL(uri), { signal })).contents[0].text);
+
+      expect(body[key]).toHaveLength(10000);
+      expect(body.truncated).toBe(true);
+      expect(mockInfluxJson.mock.lastCall[1].signal).toBe(signal);
     });
 
     test("a page larger than the limit ends the listing after one request", async () => {
