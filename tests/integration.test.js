@@ -3,7 +3,6 @@ import { createInterface } from "node:readline";
 import { jest } from "@jest/globals";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import waitForExpect from "wait-for-expect";
-import { fluxString } from "../src/utils/flux.js";
 import {
   createRunBucket,
   csvRecords,
@@ -13,7 +12,6 @@ import {
   getJson,
   getOrgId,
   influx,
-  influxApi,
   measurementFlux,
   queryCsv,
   uniqueName,
@@ -65,9 +63,10 @@ const callTool = (name, args) =>
     toolText(await client.callTool({ name, arguments: args }, undefined, REQUEST_OPTIONS)),
   );
 
-// End-to-end tests against a real InfluxDB: the MCP server over stdio, and
-// the InfluxDB API directly as a baseline. MCP tests never fall back to the
-// API: if the server misbehaves, the test fails.
+// End-to-end tests against a real InfluxDB through the MCP server over stdio.
+// The InfluxDB API is used only for setup, cleanup and to verify a tool's side
+// effects. MCP tests never fall back to the API: if the server misbehaves, the
+// test fails.
 describeInflux("InfluxDB MCP Server Integration Tests", () => {
   beforeAll(async () => {
     await waitForInfluxDBReady();
@@ -87,20 +86,9 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     expect(records.map((record) => record.sensor)).toEqual(expect.arrayContaining(["rack1", "rack2"]));
   });
 
-  test("should list organizations - direct API", async () => {
-    const { orgs } = await getJson(`/api/v2/orgs?${new URLSearchParams({ org: INFLUXDB_ORG })}`);
-    expect(orgs).toEqual([expect.objectContaining({ name: INFLUXDB_ORG })]);
-  });
-
   test("should list organizations - MCP client", async () => {
     const { orgs } = await readResource("influxdb://orgs");
     expect(orgs.map((org) => org.name)).toContain(INFLUXDB_ORG);
-  });
-
-  test("should list buckets - direct API", async () => {
-    const orgID = await getOrgId();
-    const { buckets } = await getJson(`/api/v2/buckets?${new URLSearchParams({ name: INFLUXDB_BUCKET })}`);
-    expect(buckets).toEqual([expect.objectContaining({ name: INFLUXDB_BUCKET, orgID })]);
   });
 
   test("should list buckets - MCP client", async () => {
@@ -118,15 +106,6 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     expect(buckets.length).toBeGreaterThan(20);
     expect(truncated).toBeUndefined();
     expect(buckets.map((bucket) => bucket.name)).toEqual(expect.arrayContaining(names));
-  });
-
-  test("should list measurements in a bucket - direct API", async () => {
-    const csv = await queryCsv(
-      `import "influxdata/influxdb/schema"\n\nschema.measurements(bucket: ${fluxString(INFLUXDB_BUCKET)})`,
-    );
-    expect(csvRecords(csv).map((record) => record._value)).toEqual(
-      expect.arrayContaining(["cpu_usage", "temperature"]),
-    );
   });
 
   test("should list measurements in a bucket - MCP client", async () => {
@@ -220,11 +199,6 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     expect(csvRecords(csv).map((record) => record.region)).toEqual(["us-west", "us-west", "us-west"]);
   });
 
-  test("should query data using Flux - direct API", async () => {
-    const records = csvRecords(await queryCsv(measurementFlux(INFLUXDB_BUCKET, "cpu_usage")));
-    expect(records.map((record) => record.host)).toEqual(expect.arrayContaining(["server01", "server02"]));
-  });
-
   test("should query data using MCP client query-data tool", async () => {
     const csv = await callTool("query-data", {
       org: INFLUXDB_ORG,
@@ -235,20 +209,6 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     expect(records.length).toBeGreaterThan(0);
     expect(new Set(records.map((record) => record._measurement))).toEqual(new Set(["cpu_usage"]));
     expect(records.map((record) => record.host)).toEqual(expect.arrayContaining(["server01", "server02"]));
-  });
-
-  test("should create a new bucket - direct API", async () => {
-    const orgID = await getOrgId();
-    const name = uniqueName("bucket-direct");
-
-    const response = await influxApi("/api/v2/buckets", {
-      method: "POST",
-      body: JSON.stringify({ name, orgID, retentionRules: [{ type: "expire", everySeconds: 3600 }] }),
-    });
-    expect(response.status).toBe(201);
-    const { id } = await response.json();
-
-    expect(await getJson(`/api/v2/buckets/${id}`)).toMatchObject({ name, orgID, retentionRules: RETENTION_RULES });
   });
 
   test("should create a new bucket using MCP client create-bucket tool", async () => {
