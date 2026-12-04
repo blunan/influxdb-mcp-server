@@ -1,9 +1,9 @@
 import { jest } from "@jest/globals";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseInfluxUrl } from "../src/config/env.js";
 import { HTTP_SERVER_OPTIONS, resolveHttpConfig } from "../src/config/http.js";
 import { MAX_SECRET_FILE_BYTES, readSecret } from "../src/config/secrets.js";
@@ -12,6 +12,7 @@ jest.setTimeout(20000);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(__dirname, "..", "src", "index.js");
+const SECRETS_PATH = path.join(__dirname, "..", "src", "config", "secrets.js");
 const STRONG_TOKEN = "0123456789abcdef0123456789abcdef";
 
 // Run the server with a minimal env and collect stderr until it exits or prints `until`
@@ -216,6 +217,28 @@ describe("readSecret", () => {
 
   test("refuses a device file", () => {
     expect(() => readSecret({ TOKEN_FILE: "/dev/null" }, "TOKEN")).toThrow("TOKEN_FILE must be a regular file.");
+  });
+
+  test("refuses a FIFO without blocking", () => {
+    const fifo = path.join(dir, "fifo");
+    execFileSync("mkfifo", [fifo]);
+    // A child process with a 5 s timeout bounds the wait: a regression that
+    // blocks in open() would otherwise freeze this process and hang CI
+    const script = `
+      import { readSecret } from ${JSON.stringify(pathToFileURL(SECRETS_PATH).href)};
+      try {
+        readSecret({ TOKEN_FILE: ${JSON.stringify(fifo)} }, "TOKEN");
+      } catch (error) {
+        process.stdout.write(error.message);
+      }
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      timeout: 5000,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH },
+    });
+    expect(result.signal).toBeNull();
+    expect(result.stdout).toBe("TOKEN_FILE must be a regular file.");
   });
 
   test("refuses a file over the size limit, but reads one at the limit", () => {
