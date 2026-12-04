@@ -716,11 +716,17 @@ describe("HTTP transport hardening", () => {
           env: { PATH: process.env.PATH, INFLUXDB_TOKEN: "test-token", ...env },
         });
         let stderr = "";
+        // stderr still contains `until` after the shutdown log, so signal once: a second SIGTERM forces an immediate exit
+        let stopped = false;
         child.stderr.on("data", (chunk) => {
           stderr += chunk;
-          if (until && stderr.includes(until)) child.kill("SIGTERM");
+          if (until && !stopped && stderr.includes(until)) {
+            stopped = true;
+            child.kill("SIGTERM");
+          }
         });
-        child.on("exit", (code) => resolve({ code, stderr }));
+        // close, not exit: stderr is fully read by then
+        child.on("close", (code) => resolve({ code, stderr }));
       });
     }
 
