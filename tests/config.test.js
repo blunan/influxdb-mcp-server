@@ -25,19 +25,23 @@ function runServer(args, env, until, timeoutMs = 10000) {
     });
     let stderr = "";
     let timedOut = false;
+    let stopped = false;
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
     }, timeoutMs);
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
-      if (until && stderr.includes(until)) child.kill("SIGTERM");
+      if (until && !stopped && stderr.includes(until)) {
+        stopped = true;
+        child.kill("SIGTERM");
+      }
     });
     child.on("error", (error) => {
       clearTimeout(timer);
       reject(error);
     });
-    child.on("exit", (code) => {
+    child.on("close", (code) => {
       clearTimeout(timer);
       if (timedOut) {
         reject(new Error(`The server did not exit within ${timeoutMs}ms and was killed. stderr:\n${stderr}`));
