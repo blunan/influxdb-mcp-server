@@ -38,9 +38,9 @@ npm run test:all
 These run with `npm test` and need neither Docker nor InfluxDB:
 
 - `tests/hardening.test.js` covers the Flux CSV parser, Flux string escaping, URI parameter decoding, HTTP configuration validation (token length, Origin and Host rules, concurrency), and the query/measurements resources against a mocked InfluxDB client
-- `tests/config.test.js` covers `INFLUXDB_URL` validation, `*_FILE` secrets and CLI startup checks
-- `tests/influx-client.test.js` checks InfluxDB request timeouts, response size limits, redirect refusal and error reporting against a local misbehaving HTTP server
-- `tests/http-transport.test.js` runs the Streamable HTTP app in-process and checks Host and Origin validation, bearer authentication, body and concurrency limits, response headers, the access log, JSON-RPC error responses, concurrent stateless requests, and CLI startup/refusal behaviour
+- `tests/config.test.js` covers `INFLUXDB_URL` validation, blank and `*_FILE` secrets, `MCP_HTTP_BODY_LIMIT` and `MCP_ALLOWED_HOSTS` validation, and CLI startup checks
+- `tests/influx-client.test.js` checks InfluxDB request timeouts, cancellation, response size limits, redirect refusal and error reporting against a local misbehaving HTTP server
+- `tests/http-transport.test.js` runs the Streamable HTTP app in-process and checks Host and Origin validation, CORS and preflight, bearer authentication, slow-request timeouts, client disconnects, routing (405 and 404), body and concurrency limits, response headers, the access log, JSON-RPC error responses, concurrent stateless requests, and CLI startup/refusal behaviour
 - `tests/tool-schema.test.js` checks advertised tool schemas and annotations, read-only mode and the opt-in query resource
 - `tests/prompts.test.js` fetches both prompts through the server and checks their content
 - `tests/csv-parsing.test.js` covers Flux CSV edge cases in the measurements resource
@@ -106,6 +106,7 @@ A test must fail whenever the behaviour it names is broken:
 - Tool results carry `isError`, not `error`. Read them with `toolText()` from `tests/support/mcp.js`, which fails on `isError`, and assert the exact reply. Read resources with `resourceJson()`, which fails when the resource reports an `error`.
 - Check side effects through the InfluxDB API by ID or name filter, not by scanning the first page of a list.
 - Start servers with `withMcpClient()`. It passes only `PATH` and the variables the test gives, so shell settings such as `DEBUG` or `INFLUXDB_READ_ONLY` cannot change the result. It prints the server's stderr only when the test fails, and always stops the server.
+- Wait for events with `waitForEvent()` from `tests/support/events.js`, which fails with a message after a bounded time. Start waiting before triggering the event.
 - `tests/support/console-guard.js` fails any test that logs to `console.error` or `console.warn`. A test that expects such a message takes it with `takeConsoleCalls()` from `tests/support/console.js` and asserts on it.
 
 ## Troubleshooting Guide
