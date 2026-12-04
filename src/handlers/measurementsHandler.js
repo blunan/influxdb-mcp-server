@@ -39,7 +39,6 @@ schema.measurements(bucket: ${fluxString(bucketName)})`,
       QUERY_TIMEOUT_MS,
     );
 
-
     // Collect the _value column from every table in the response
     const measurements = parseFluxCsv(responseText).flatMap((table) => {
       const valueHeader = table.headers.find((header) => header.trim() === "_value");
