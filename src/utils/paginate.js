@@ -16,7 +16,9 @@ export async function listAllPages(endpoint, key, { signal, timeoutMs }) {
     const data = await influxJson(`${endpoint}?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`, { signal }, timeoutMs);
     const batch = Array.isArray(data?.[key]) ? data[key] : [];
     items.push(...batch);
-    if (batch.length < PAGE_SIZE) return { items, truncated: false };
+    // Anything but a full page ends the listing, so a server that ignores
+    // limit costs one request, not MAX_PAGES
+    if (batch.length !== PAGE_SIZE) return { items, truncated: false };
   }
   return { items, truncated: true };
 }

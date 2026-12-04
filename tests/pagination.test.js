@@ -1,4 +1,5 @@
 import { jest } from "@jest/globals";
+import { takeConsoleCalls } from "./support/console.js";
 
 jest.setTimeout(10000);
 
@@ -87,6 +88,28 @@ describe("Paginated orgs and buckets resources", () => {
       expect(mockInfluxJson).toHaveBeenLastCalledWith(`/api/v2/${key}?limit=100&offset=9900`, expect.anything(), 5000);
       expect(body[key]).toHaveLength(10000);
       expect(body.truncated).toBe(true);
+    });
+
+    test("a page larger than the limit ends the listing after one request", async () => {
+      mockInfluxJson.mockResolvedValue({ [key]: makeItems(250) });
+
+      const body = JSON.parse((await handler()(new URL(uri), {})).contents[0].text);
+
+      expect(mockInfluxJson).toHaveBeenCalledTimes(1);
+      expect(body[key]).toHaveLength(250);
+      expect(body).not.toHaveProperty("truncated");
+    });
+
+    test("returns the error and no partial list when a later page fails", async () => {
+      mockInfluxJson
+        .mockResolvedValueOnce({ [key]: makeItems(100) })
+        .mockRejectedValueOnce(new Error("InfluxDB API Error (500): boom"));
+
+      const body = JSON.parse((await handler()(new URL(uri), {})).contents[0].text);
+
+      expect(body).toEqual({ error: expect.stringContaining("InfluxDB API Error (500): boom") });
+      expect(body).not.toHaveProperty(key);
+      expect(takeConsoleCalls("error")).toEqual([expect.stringContaining("boom")]);
     });
 
     test("returns an empty list when there are none", async () => {
