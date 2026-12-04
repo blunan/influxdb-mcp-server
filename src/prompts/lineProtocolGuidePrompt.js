@@ -1,9 +1,6 @@
 // Prompt: Line Protocol Guide
-export async function lineProtocolGuidePrompt() {
-  console.log(`=== LINE-PROTOCOL-GUIDE PROMPT CALLED ===`);
-
-  // Simple, direct approach - no dependencies
-  const promptResponse = {
+export function lineProtocolGuidePrompt() {
+  return {
     messages: [{
       role: "user",
       content: {
@@ -59,7 +56,4 @@ readings,device=thermostat temperature=72.1,active=true,status="normal" 16310252
       },
     }],
   };
-
-  console.log(`=== LINE-PROTOCOL-GUIDE PROMPT COMPLETED SUCCESSFULLY ===`);
-  return promptResponse;
 }
