@@ -212,11 +212,23 @@ describe("Paginated orgs and buckets resources", () => {
     test("reports the listing budget when it runs out during a request", async () => {
       mockInfluxJson.mockImplementation(async () => {
         await new Promise((resolve) => setTimeout(resolve, 120));
-        throw new Error("InfluxDB API request timed out after 100ms");
+        throw Object.assign(new Error("InfluxDB API request timed out after 100ms"), { name: "TimeoutError" });
+      });
+
+      await expect(listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 100 })).rejects.toMatchObject({
+        message: "InfluxDB listing timed out after 100ms",
+        cause: expect.objectContaining({ name: "TimeoutError" }),
+      });
+    });
+
+    test("does not relabel another error that lands past the deadline", async () => {
+      mockInfluxJson.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        throw new Error("InfluxDB API error (500): boom");
       });
 
       await expect(listAllPages("/api/v2/buckets", "buckets", { timeoutMs: 100 })).rejects.toThrow(
-        "InfluxDB listing timed out after 100ms",
+        /^InfluxDB API error \(500\): boom$/,
       );
     });
 

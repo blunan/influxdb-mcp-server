@@ -14,6 +14,14 @@ class ResponseTooLargeError extends Error {
   }
 }
 
+// Lets callers tell a timeout from other failures without matching on the message
+class TimeoutError extends Error {
+  constructor(timeoutMs) {
+    super(`InfluxDB API request timed out after ${timeoutMs}ms`);
+    this.name = "TimeoutError";
+  }
+}
+
 // Read a response body as UTF-8 text without buffering more than maxBytes.
 // Oversized bodies throw, or with truncate are cut off and marked.
 async function readLimitedText(response, maxBytes, { truncate = false } = {}) {
@@ -70,7 +78,7 @@ export async function influxRequest(endpoint, options = {}, timeoutMs = DEFAULT_
   // Combine instead of replacing, so the caller's signal is never lost
   const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
 
-  const timeoutError = () => new Error(`InfluxDB API request timed out after ${timeoutMs}ms`);
+  const timeoutError = () => new TimeoutError(timeoutMs);
   const cancelled = () => !timedOut && options.signal?.aborted === true;
   // The error for an abort we caused or were asked for; undefined for other failures
   const abortError = () => {
