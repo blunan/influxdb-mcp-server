@@ -55,8 +55,8 @@ jobs:
     - name: Verify registry signatures
       run: npm audit signatures
 
-    - name: Audit production dependencies
-      run: npm audit --omit=dev --audit-level=moderate
+    - name: Audit all dependencies
+      run: npm audit --audit-level=moderate
 
     - name: Run unit and HTTP transport tests
       run: npm test
