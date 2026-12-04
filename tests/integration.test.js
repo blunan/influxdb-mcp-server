@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { jest } from "@jest/globals";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
-import waitForExpect from "wait-for-expect";
+import { waitForEvent } from "./support/events.js";
 import {
   createRunBucket,
   csvRecords,
@@ -122,20 +122,22 @@ describeInflux("InfluxDB MCP Server Integration Tests", () => {
     const timestamp = Date.now();
     const child = spawn(process.execPath, [SERVER_PATH], { env: serverEnv(SERVER_ENV) });
     const stdoutLines = [];
-    createInterface({ input: child.stdout }).on("line", (line) => stdoutLines.push(line));
+    const stdout = createInterface({ input: child.stdout });
+    stdout.on("line", (line) => stdoutLines.push(line));
     let stderr = "";
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
     });
 
     const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    // Wait for stdout lines until one answers request `id`. The check and the
+    // next wait run in the same tick, so no line can arrive in between.
     const responseTo = async (id) => {
-      let response;
-      await waitForExpect(() => {
-        response = stdoutLines.map(parseJsonLine).find((message) => message?.id === id);
-        expect(response).toBeDefined();
-      }, 10000);
-      return response;
+      const find = () => stdoutLines.map(parseJsonLine).find((message) => message?.id === id);
+      while (!find()) {
+        await waitForEvent(stdout, "line", `the server's response to request ${id}`, 10000);
+      }
+      return find();
     };
 
     try {
