@@ -84,6 +84,12 @@ if (options.http === undefined) {
       `Allowed browser origins: ${allowedOrigins.length ? allowedOrigins.join(", ") : "none"}; ` +
         `max concurrent requests: ${maxConcurrent}`,
     );
+    if (allowedOrigins.length > 0 && !authToken) {
+      console.warn(
+        "MCP_ALLOWED_ORIGINS is set without MCP_AUTH_TOKEN: scripts running on those origins can use the InfluxDB " +
+          "token through this server. Set MCP_AUTH_TOKEN to require a bearer token.",
+      );
+    }
     if (!authToken && allowUnauthenticated) {
       console.warn(
         `MCP_HTTP_ALLOW_UNAUTHENTICATED is set: anyone who can reach ${displayHost}:${port} can use the InfluxDB token.`,

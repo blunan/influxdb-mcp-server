@@ -181,6 +181,30 @@ describe("CLI configuration checks", () => {
     expect(stderr).toContain("the InfluxDB token is sent unencrypted");
   });
 
+  test("warns when browser origins are allowed without MCP_AUTH_TOKEN", async () => {
+    const port = randomPort();
+    const { code, stderr } = await runServer(
+      ["--http", String(port)],
+      { INFLUXDB_TOKEN: "t", MCP_ALLOWED_ORIGINS: "https://app.example.com" },
+      "listening on",
+    );
+    expect(stderr).toContain("[WARN] MCP_ALLOWED_ORIGINS is set without MCP_AUTH_TOKEN");
+    expect(stderr).toContain("listening on");
+    expect(code).toBe(0);
+  });
+
+  test("does not warn about browser origins when MCP_AUTH_TOKEN is set", async () => {
+    const port = randomPort();
+    const { code, stderr } = await runServer(
+      ["--http", String(port)],
+      { INFLUXDB_TOKEN: "t", MCP_AUTH_TOKEN: STRONG_TOKEN, MCP_ALLOWED_ORIGINS: "https://app.example.com" },
+      "listening on",
+    );
+    expect(stderr).toContain("Allowed browser origins: https://app.example.com");
+    expect(stderr).not.toContain("MCP_ALLOWED_ORIGINS is set without");
+    expect(code).toBe(0);
+  });
+
   test("warns when read-only mode is combined with the query resource", async () => {
     const port = randomPort();
     const { stderr } = await runServer(

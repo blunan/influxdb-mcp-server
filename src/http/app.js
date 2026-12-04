@@ -40,6 +40,47 @@ function originValidation(allowedOrigins) {
   };
 }
 
+// CORS for the origins in MCP_ALLOWED_ORIGINS, so browser-based MCP clients
+// can connect. Runs after originValidation, so any Origin seen here is listed.
+// The allowed methods include GET and DELETE because the SDK client sends
+// GET /mcp right after initialize and expects the 405 answer; a preflight that
+// refused GET would fail in the browser before that answer arrived. Neither
+// "*" nor credentials are ever allowed.
+const CORS_ALLOW_METHODS = "GET, POST, DELETE";
+const CORS_ALLOW_HEADERS = "Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID";
+const CORS_EXPOSE_HEADERS = "WWW-Authenticate, Mcp-Session-Id";
+const CORS_MAX_AGE_SECONDS = "600";
+
+function corsHeaders(allowedOrigins) {
+  const allowed = new Set(allowedOrigins);
+  return (req, res, next) => {
+    const origin = req.headers.origin?.toLowerCase().replace(/\/$/, "");
+    if (origin !== undefined && allowed.has(origin)) {
+      res.set({
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Expose-Headers": CORS_EXPOSE_HEADERS,
+      });
+      res.vary("Origin");
+    }
+    next();
+  };
+}
+
+// Answer a browser's preflight. Preflights carry no credentials, so this runs
+// before bearer authentication; it reveals nothing beyond the CORS policy.
+function corsPreflight(req, res, next) {
+  if (req.headers.origin === undefined) {
+    next();
+    return;
+  }
+  res.set({
+    "Access-Control-Allow-Methods": CORS_ALLOW_METHODS,
+    "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
+    "Access-Control-Max-Age": CORS_MAX_AGE_SECONDS,
+  });
+  res.status(204).end();
+}
+
 // Bound the number of requests in flight; each can hold a long InfluxDB query
 function concurrencyLimit(maxConcurrent) {
   let inFlight = 0;
@@ -146,6 +187,10 @@ export function createHttpApp({
     app.use(hostHeaderValidation(allowedHosts));
   }
   app.use(originValidation(allowedOrigins));
+  if (allowedOrigins.length > 0) {
+    app.use(corsHeaders(allowedOrigins));
+    app.options("/mcp", corsPreflight);
+  }
   if (authToken) {
     app.use(bearerAuth(authToken));
   }
