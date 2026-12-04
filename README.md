@@ -102,6 +102,8 @@ To install InfluxDB MCP Server for Claude Desktop automatically via [Smithery](h
 npx -y @smithery/cli install @idoru/influxdb-mcp-server --client claude
 ```
 
+The optional `influxdbReadOnly` option sets `INFLUXDB_READ_ONLY`. Only options you set are passed to the server, and a value other than `true` or `false` stops startup.
+
 ### Option 1: Run with npx (recommended)
 
 ```bash
@@ -176,7 +178,7 @@ Clients then send `Authorization: Bearer <MCP_AUTH_TOKEN>` with each request. Se
 
 ### Docker
 
-The image is built from a digest-pinned `node:26-alpine`, runs as the unprivileged `node` user and uses stdio by default. Pass secrets with `--env-file` (or `-e VAR` without a value, which copies it from your environment) rather than `-e VAR=value`, which lands in shell history and process listings:
+The image is a two-stage build on `node:26-trixie-slim`, with the same digest pinned in both stages. The builder runs `npm ci --omit=dev --ignore-scripts`. The runtime stage applies Debian security updates (`apt-get upgrade`) at build time, so builds are not reproducible from the digest alone; this is deliberate, because the digest can lag security fixes. It also removes npm, npx and corepack (`docker exec ... npm` is not available), and the app files are root-owned and read-only to the runtime user. The image runs as `USER 1000:1000` (the base image's `node` user, numeric so Kubernetes `runAsNonRoot` can verify it) and uses stdio by default. `.dockerignore` is an allowlist (`package.json`, `package-lock.json`, `src/`): allow-list any new file the image needs. Pass secrets with `--env-file` (or `-e VAR` without a value, which copies it from your environment) rather than `-e VAR=value`, which lands in shell history and process listings:
 
 ```bash
 docker build -t influxdb-mcp-server .
